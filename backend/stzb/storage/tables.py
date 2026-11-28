@@ -1,6 +1,7 @@
 """与 MySQL 初始化 SQL 一致的 SQLAlchemy Core 表定义。"""
 
 from sqlalchemy import (
+    BOOLEAN,
     CheckConstraint,
     Column,
     ForeignKeyConstraint,
@@ -34,6 +35,8 @@ season = Table(
     Column("season_key", VARCHAR(64), nullable=True),
     Column("display_name", VARCHAR(128), nullable=False),
     Column("status", VARCHAR(24), nullable=False, server_default=text("'active'")),
+    Column("seq", INTEGER(unsigned=True), nullable=False),
+    Column("is_current", BOOLEAN(), nullable=False, server_default=text("0")),
     Column("started_at", DATETIME(fsp=6), nullable=True),
     Column("closed_at", DATETIME(fsp=6), nullable=True),
     Column("cleanup_completed_at", DATETIME(fsp=6), nullable=True),
@@ -650,3 +653,39 @@ Index(
     team_observation.c.observed_at,
     team_observation.c.id,
 )
+
+player_team = Table(
+    "player_team",
+    Base.metadata,
+    Column("id", BIGINT(unsigned=True), nullable=False, primary_key=True, autoincrement=True),
+    Column("season_id", BIGINT(unsigned=True), nullable=False),
+    Column("identity_key", VARCHAR(192), nullable=False),
+    Column("player_ref", VARCHAR(64, collation="utf8mb4_bin"), nullable=True),
+    Column("player_name", VARCHAR(128), nullable=False),
+    Column("alliance_name", VARCHAR(128), nullable=True),
+    Column("signature_hash", BINARY(32), nullable=False),
+    Column("heroes", JSON(), nullable=False),
+    Column("battle_id", BIGINT(unsigned=True), nullable=True),
+    Column("first_seen_at", DATETIME(fsp=6), nullable=False),
+    Column("last_seen_at", DATETIME(fsp=6), nullable=False),
+    Column(
+        "created_at", DATETIME(fsp=6), nullable=False, server_default=text("CURRENT_TIMESTAMP(6)")
+    ),
+    Column(
+        "updated_at",
+        DATETIME(fsp=6),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)"),
+    ),
+    UniqueConstraint(
+        "season_id", "identity_key", "signature_hash", name="uq_player_team_signature"
+    ),
+    ForeignKeyConstraint(
+        ["season_id"], ["season.id"], name="fk_player_team_season", ondelete="CASCADE"
+    ),
+    mysql_engine="InnoDB",
+    mysql_charset="utf8mb4",
+    mysql_collate="utf8mb4_0900_ai_ci",
+    comment="玩家主力队伍库（跨战报按队伍签名去重）",
+)
+Index("idx_player_team_season_seen", player_team.c.season_id, player_team.c.last_seen_at)

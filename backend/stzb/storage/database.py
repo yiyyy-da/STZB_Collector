@@ -2,7 +2,9 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import lru_cache
 from hashlib import sha256
+from pathlib import Path
 from typing import Any
 
 from pydantic import SecretStr
@@ -12,6 +14,17 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from stzb.core.diagnostics import DependencyStatus
 from stzb.core.errors import AppError
+
+
+@lru_cache(maxsize=1)
+def _migration_head() -> str | None:
+    from alembic.script import ScriptDirectory
+
+    try:
+        root = Path(__file__).resolve().parents[2]
+        return ScriptDirectory(str(root / "migrations")).get_current_head()
+    except Exception:
+        return None
 
 
 def create_mysql_engine(url: SecretStr) -> Engine:
@@ -100,12 +113,13 @@ class Database:
     def schema_ready(self) -> bool:
         if self.engine is None:
             return False
+        head = _migration_head()
+        if head is None:
+            return False
         try:
             with self.engine.connect() as connection:
-                return bool(
-                    connection.scalar(text("SELECT version_num FROM alembic_version"))
-                    == "0005_defend_skill_mirror"
-                )
+                version = connection.scalar(text("SELECT version_num FROM alembic_version"))
+                return bool(version == head)
         except SQLAlchemyError:
             return False
 

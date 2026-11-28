@@ -17,6 +17,8 @@ async def test_health_and_openapi(client: AsyncClient) -> None:
     assert (await client.get("/docs")).status_code == 200
     schema = (await client.get("/openapi.json")).json()
     assert "/api/status" in schema["paths"]
+    assert "/api/seasons" in schema["paths"]
+    assert "/api/seasons/{season_id}/select" in schema["paths"]
     assert "/api/battles" in schema["paths"]
     assert "/api/player-teams" in schema["paths"]
 

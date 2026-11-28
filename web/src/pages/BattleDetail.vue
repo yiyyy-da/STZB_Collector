@@ -29,6 +29,7 @@ const sides = computed(() =>
     <template v-if="data && data.id === String(route.params.id)"
       ><h2>队伍配置</h2>
       <p class="muted">
+        赛季：{{ data.season ? `S${data.season.seq} ${data.season.display_name}` : '未知' }} ·
         来源战报 {{ data.battle_key }} · 最近采集
         {{ time(data.last_seen_at) }}。配置为该场战斗的历史快照。
       </p>

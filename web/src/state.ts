@@ -47,6 +47,7 @@ export function startUpdates() {
     'siege.created',
     'siege.updated',
     'season.cleanup',
+    'season.changed',
     'resync.required',
   ])
     source.addEventListener(name, refresh)

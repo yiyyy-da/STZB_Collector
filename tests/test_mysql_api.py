@@ -32,7 +32,7 @@ from stzb.core.config import PROJECT_ROOT, Settings
 from stzb.core.errors import AppError
 from stzb.core.events import EventBus
 from stzb.domain.catalog import now
-from stzb.domain.ingestion import BattleIngestor, IngestMessage
+from stzb.domain.ingestion import BattleIngestor, IngestMessage, IngestOutcome
 from stzb.main import create_app
 from stzb.parser import PARSER_VERSION
 from stzb.protocol import DecodedFrame
@@ -131,6 +131,7 @@ async def test_cleanup_preview_is_read_only(api: AsyncClient) -> None:
         "capture_sessions": 0,
         "roster_snapshots": 0,
         "team_observations": 0,
+        "player_teams": 0,
     }
     current = (await api.get("/api/seasons/current")).json()["season"]
     assert current["status"] == "active"
@@ -232,11 +233,6 @@ async def test_player_teams_merges_battle_and_observations(api: AsyncClient, db:
             .values(last_seen_at=now() + timedelta(hours=2))
         )
         session.execute(
-            t.battle.update()
-            .where(t.battle.c.id == 9007199254740995)
-            .values(last_seen_at=now() + timedelta(hours=1))
-        )
-        session.execute(
             t.battle_side.update()
             .where(
                 t.battle_side.c.battle_id == 9007199254740993,
@@ -245,22 +241,24 @@ async def test_player_teams_merges_battle_and_observations(api: AsyncClient, db:
             .values(player_name="刘备主力一队")
         )
         session.execute(
+            t.battle_side.insert().values(
+                battle_id=9007199254740993, side_code="defend", player_name="张甲三队"
+            )
+        )
+        attack_one = session.scalar(
+            select(t.battle_side.c.id).where(
+                t.battle_side.c.battle_id == 9007199254740993,
+                t.battle_side.c.side_code == "attack",
+            )
+        )
+        # 不满槽队伍：seed 仅 1 武将，再补 1 个无战法武将，应被主力过滤排除。
+        session.execute(
             t.battle_side.update()
             .where(
                 t.battle_side.c.battle_id == 9007199254740995,
                 t.battle_side.c.side_code == "attack",
             )
             .values(player_name="刘备主力二队")
-        )
-        session.execute(
-            t.battle_side.insert().values(
-                battle_id=9007199254740993, side_code="defend", player_name="张甲三队"
-            )
-        )
-        session.execute(
-            t.battle_side.insert().values(
-                battle_id=9007199254740995, side_code="defend", player_name="张_三队"
-            )
         )
         session.execute(
             t.battle_hero.insert().values(
@@ -275,6 +273,45 @@ async def test_player_teams_merges_battle_and_observations(api: AsyncClient, db:
                 position_status="confirmed",
             )
         )
+        defend_two = (
+            session.connection()
+            .execute(
+                t.battle_side.insert().values(
+                    battle_id=9007199254740995, side_code="defend", player_name="张_三队"
+                )
+            )
+            .inserted_primary_key[0]
+        )
+        # NPC 战报（土地/城池守军形态）：守方无名，整场应被排除。
+        session.execute(
+            t.battle.insert().values(
+                id=9007199254740997,
+                season_id=int(season_id),
+                identity_scope_key="synthetic:test:9007199254740997",
+                battle_key="003104195",
+                identity_status="verified",
+                configuration_status="complete",
+                first_seen_at=now(),
+                last_seen_at=now() + timedelta(hours=3),
+            )
+        )
+        npc_attack = (
+            session.connection()
+            .execute(
+                t.battle_side.insert().values(
+                    battle_id=9007199254740997, side_code="attack", player_name="刘备开荒队"
+                )
+            )
+            .inserted_primary_key[0]
+        )
+        session.execute(
+            t.battle_side.insert().values(
+                battle_id=9007199254740997, side_code="defend", player_name=None
+            )
+        )
+    fill_side_lineup(db, attack_one)
+    fill_side_lineup(db, defend_two)
+    fill_side_lineup(db, npc_attack)
     for reference_type, external_id, display_name in (
         ("hero", "100794", "参考武将"),
         ("skill", "200269", "参考战法"),
@@ -290,6 +327,7 @@ async def test_player_teams_merges_battle_and_observations(api: AsyncClient, db:
             },
         )
         assert created.status_code == 201, created.text
+    sync_player_teams(db, season_id, 9007199254740993, 9007199254740995, 9007199254740997)
     screenshot = {
         "image_sha256": "cd" * 32,
         "ocr_version": "windows-ocr-zh-hans-1",
@@ -319,22 +357,22 @@ async def test_player_teams_merges_battle_and_observations(api: AsyncClient, db:
     assert missing.json()["error"]["code"] == "invalid_request"
 
     result = (await api.get("/api/player-teams", params={"player_name": "刘备"})).json()
-    assert result["total"] == 3
+    assert result["total"] == 2
     assert result["season"]["id"] == season_id
     sources = [(item["source"], item["side_code"], item["battle_key"]) for item in result["items"]]
     assert sources == [
-        ("battle", "attack", "003104194"),
-        ("battle", "attack", "003104194"),
+        ("battle", None, "003104194"),
         ("team_observation", None, None),
     ]
     assert [item["player_name"] for item in result["items"]] == [
         "刘备主力一队",
-        "刘备主力二队",
         "刘备的截图队伍",
     ]
     assert all(item["observed_at"].endswith("Z") for item in result["items"])
-    first, second, observed = result["items"]
+    first, observed = result["items"]
     assert first["battle_id"] == "9007199254740993" and first["team_name"] is None
+    assert [hero["position_no"] for hero in first["heroes"]] == [1, 2, 3]
+    assert all(len(hero["skills"]) == 3 for hero in first["heroes"])
     assert first["heroes"][0]["hero_name"] == "参考武将"
     assert first["heroes"][0]["hero_level"] == 36
     assert first["heroes"][0]["skills"][0] == {
@@ -344,11 +382,6 @@ async def test_player_teams_merges_battle_and_observations(api: AsyncClient, db:
         "skill_level": 10,
         "slot_status": "configured",
     }
-    assert second["battle_id"] == "9007199254740995"
-    assert [hero["hero_ref"] for hero in second["heroes"]] == ["100794", "888888"]
-    unmapped = second["heroes"][1]
-    assert unmapped["hero_name"] is None and unmapped["hero_level"] is None
-    assert unmapped["skills"] == []
     assert observed["team_name"] == "截图一队"
     assert observed["heroes"][0] == {
         "position_no": 2,
@@ -368,20 +401,24 @@ async def test_player_teams_merges_battle_and_observations(api: AsyncClient, db:
     }
 
     substring = (await api.get("/api/player-teams", params={"player_name": "主力"})).json()
-    assert substring["total"] == 2
-    assert {item["player_name"] for item in substring["items"]} == {"刘备主力一队", "刘备主力二队"}
+    assert substring["total"] == 1
+    assert substring["items"][0]["player_name"] == "刘备主力一队"
 
     escaped = (await api.get("/api/player-teams", params={"player_name": "张_三队"})).json()
     assert escaped["total"] == 1
     assert escaped["items"][0]["player_name"] == "张_三队"
+    assert escaped["items"][0]["side_code"] is None
+
+    npc = (await api.get("/api/player-teams", params={"player_name": "开荒"})).json()
+    assert npc["total"] == 0 and npc["items"] == []
 
     page_two = (
         await api.get(
             "/api/player-teams", params={"player_name": "刘备", "page_size": 1, "page": 2}
         )
     ).json()
-    assert page_two["total"] == 3
-    assert page_two["items"][0]["player_name"] == "刘备主力二队"
+    assert page_two["total"] == 2
+    assert page_two["items"][0]["player_name"] == "刘备的截图队伍"
 
     empty_season = (await api.get("/api/player-teams", params={"player_name": "不存在"})).json()
     assert empty_season["total"] == 0 and empty_season["items"] == []
@@ -392,6 +429,7 @@ async def test_player_teams_dedupes_identical_team_configurations(
 ) -> None:
     season_id = await create_season(api)
     latest, older, oldest = 9007199254740993, 9007199254740995, 9007199254740997
+    attack_sides: list[int] = []
     for identifier, offset in ((latest, 3), (older, 2), (oldest, 1)):
         seed_battle(db, season_id, identifier=identifier)
         with db.transaction() as session:
@@ -413,6 +451,17 @@ async def test_player_teams_dedupes_identical_team_configurations(
                     battle_id=identifier, side_code="defend", player_name="赵云一队"
                 )
             )
+            attack_sides.append(
+                session.scalar(
+                    select(t.battle_side.c.id).where(
+                        t.battle_side.c.battle_id == identifier,
+                        t.battle_side.c.side_code == "attack",
+                    )
+                )
+            )
+    for side_id in attack_sides:
+        fill_side_lineup(db, side_id)
+    sync_player_teams(db, season_id, latest, older, oldest)
     # 旧两场等级不同：等级变化不构成另一支队伍，仍应合并
     with db.transaction() as session:
         session.execute(
@@ -453,15 +502,130 @@ async def test_player_teams_dedupes_identical_team_configurations(
     assert saved.status_code == 201, saved.text
 
     result = (await api.get("/api/player-teams", params={"player_name": "赵云"})).json()
-    assert result["total"] == 5
-    attacks = [item for item in result["items"] if item["side_code"] == "attack"]
-    assert len(attacks) == 1
-    assert attacks[0]["battle_id"] == str(latest)
-    assert attacks[0]["heroes"][0]["skills"][0]["skill_level"] == 10
-    empty_sides = [item for item in result["items"] if not item["heroes"]]
-    assert {item["battle_id"] for item in empty_sides} == {str(latest), str(older), str(oldest)}
+    # 三场相同的满槽阵容合并为队伍库 1 条（保留最新来源战报）；无名武将的守方不构成主力，不返回。
+    assert result["total"] == 2
+    library = [item for item in result["items"] if item["source"] == "battle"]
+    assert len(library) == 1
+    assert library[0]["battle_id"] == str(latest)
+    assert library[0]["heroes"][0]["skills"][0]["skill_level"] == 10
     observed = [item for item in result["items"] if item["source"] == "team_observation"]
     assert len(observed) == 1 and observed[0]["team_name"] == "截图队"
+
+
+async def test_player_team_alliance_filter_and_chinese_export(
+    api: AsyncClient, db: Database
+) -> None:
+    season_id = await create_season(api)
+    for reference_type, external_id, display_name in (
+        ("hero", "100794", "参考武将"),
+        ("skill", "200269", "参考战法"),
+    ):
+        created = await api.post(
+            "/api/references",
+            json={
+                "reference_type": reference_type,
+                "external_id": external_id,
+                "display_name": display_name,
+                "source": "合成测试",
+                "status": "active",
+            },
+        )
+        assert created.status_code == 201, created.text
+    attack_sides: list[int] = []
+    defend_sides: list[int] = []
+    for identifier, player, alliance in (
+        (9007199254740993, "刘备一队", "益州盟"),
+        (9007199254740995, "关羽一队", "益州盟"),
+        (9007199254740997, "赵云一队", "荆州盟"),
+    ):
+        seed_battle(db, season_id, identifier=identifier)
+        with db.transaction() as session:
+            session.execute(
+                t.battle.update()
+                .where(t.battle.c.id == identifier)
+                .values(last_seen_at=now() + timedelta(hours=1))
+            )
+            session.execute(
+                t.battle_side.update()
+                .where(
+                    t.battle_side.c.battle_id == identifier,
+                    t.battle_side.c.side_code == "attack",
+                )
+                .values(player_name=player, alliance_name=alliance)
+            )
+            defend_sides.append(
+                session.connection()
+                .execute(
+                    t.battle_side.insert().values(
+                        battle_id=identifier,
+                        side_code="defend",
+                        player_name="守军张辽",
+                        alliance_name="荆州盟",
+                    )
+                )
+                .inserted_primary_key[0]
+            )
+            attack_sides.append(
+                session.scalar(
+                    select(t.battle_side.c.id).where(
+                        t.battle_side.c.battle_id == identifier,
+                        t.battle_side.c.side_code == "attack",
+                    )
+                )
+            )
+    for side_id in attack_sides + defend_sides:
+        fill_side_lineup(db, side_id)
+    sync_player_teams(db, season_id, 9007199254740993, 9007199254740995, 9007199254740997)
+
+    listing = (await api.get("/api/player-teams/alliances")).json()
+    assert [
+        (item["alliance_name"], item["team_count"], item["player_count"])
+        for item in listing["items"]
+    ] == [("益州盟", 2, 2), ("荆州盟", 2, 2)]
+    assert listing["season"]["id"] == season_id
+
+    result = (await api.get("/api/player-teams", params={"alliance_name": "益州盟"})).json()
+    assert result["total"] == 2
+    assert {item["player_name"] for item in result["items"]} == {"刘备一队", "关羽一队"}
+    assert all(item["alliance_name"] == "益州盟" for item in result["items"])
+
+    combined = (
+        await api.get(
+            "/api/player-teams", params={"alliance_name": "荆州盟", "player_name": "赵云"}
+        )
+    ).json()
+    assert combined["total"] == 1
+    assert combined["items"][0]["player_name"] == "赵云一队"
+    assert combined["items"][0]["alliance_name"] == "荆州盟"
+
+    response = await api.get("/api/exports/player_teams", params={"alliance_name": "益州盟"})
+    assert response.status_code == 200, response.text
+    workbook = load_workbook(io.BytesIO(response.content))
+    rows = list(workbook["数据"].values)
+    assert rows[0] == (
+        "赛季",
+        "玩家名称",
+        "同盟",
+        "武将名称",
+        "武将等级",
+        "战法槽1",
+        "战法槽2",
+        "战法槽3",
+    )
+    assert len(rows) == 8  # 2 支队伍 × 3 武将 + 队伍间空行 + 表头
+    # 同名玩家的行必须相邻（按玩家名称分组排序），队伍之间用空行隔开。
+    assert [row[1] for row in rows[1:4]] == ["关羽一队"] * 3
+    assert all(value is None for value in rows[4])
+    assert [row[1] for row in rows[5:8]] == ["刘备一队"] * 3
+    team_rows = rows[1:4] + rows[5:8]
+    assert all(row[2] == "益州盟" for row in team_rows)
+    assert {row[3] for row in team_rows} == {"参考武将", "ID 888882", "ID 888883"}
+    assert all(row[5] == "参考战法 10级" for row in team_rows)
+    assert not any(cell.data_type == "f" for sheet in workbook for row in sheet for cell in row)
+
+    missing = await api.get("/api/exports/player_teams")
+    assert missing.status_code == 400
+    assert missing.json()["error"]["code"] == "invalid_request"
 
 
 async def test_battle_configuration_links_snapshot_and_only_fills_verified_fields(
@@ -655,6 +819,62 @@ def seed_battle(db: Database, season_id: str, *, identifier: int = 9007199254740
     return str(identifier)
 
 
+def fill_side_lineup(db: Database, side_id: int) -> None:
+    """补满一个 side 的 3 武将 × 3 战法槽；已存在的武将只补缺失的战法槽。"""
+    with db.transaction() as session:
+        heroes = {
+            row["position_no"]: row["id"]
+            for row in session.execute(
+                select(t.battle_hero.c.id, t.battle_hero.c.position_no).where(
+                    t.battle_hero.c.battle_side_id == side_id
+                )
+            ).mappings()
+        }
+        for position in range(1, 4):
+            hero_id = heroes.get(position)
+            if hero_id is None:
+                hero_id = (
+                    session.connection()
+                    .execute(
+                        t.battle_hero.insert().values(
+                            battle_side_id=side_id,
+                            position_no=position,
+                            original_index=position - 1,
+                            hero_ref=f"88888{position}",
+                            hero_level=30,
+                            position_status="unknown",
+                        )
+                    )
+                    .inserted_primary_key[0]
+                )
+            slots = set(
+                session.scalars(
+                    select(t.battle_skill.c.slot_no).where(
+                        t.battle_skill.c.battle_hero_id == hero_id
+                    )
+                )
+            )
+            for slot in range(1, 4):
+                if slot not in slots:
+                    session.execute(
+                        t.battle_skill.insert().values(
+                            battle_hero_id=hero_id,
+                            slot_no=slot,
+                            skill_ref="200269",
+                            skill_level=10,
+                            slot_status="configured",
+                        )
+                    )
+
+
+def sync_player_teams(db: Database, season_id: str, *battle_ids: int) -> None:
+    """对已 seed 的战报快照执行队伍库同步（与 ingest 共用同一私有路径）。"""
+    ingestor = BattleIngestor(db, EventBus())
+    with db.transaction() as session:
+        for battle_id in battle_ids:
+            ingestor._sync_player_teams(session, battle_id, int(season_id), now())
+
+
 @pytest.mark.skipif(os.environ.get("STZB_TEST_BROWSER") != "1", reason="浏览器集成需显式启用")
 async def test_frontend_browser_with_mysql(
     api: AsyncClient, db: Database, mysql_url: str, tmp_path: Path
@@ -712,12 +932,12 @@ async def test_frontend_browser_with_mysql(
             process.wait(timeout=10)
 
 
-async def wait_cleanup(api: AsyncClient) -> dict:
+async def wait_cleanup(api: AsyncClient, season_id: str) -> dict | None:
     for _ in range(100):
-        response = await api.get("/api/seasons/current")
-        row = response.json()["season"]
-        if row is None or row["status"] == "cleanup_failed":
-            return response.json()
+        items = (await api.get("/api/seasons")).json()["items"]
+        row = next((item for item in items if item["id"] == season_id), None)
+        if row is None or row["status"] in ("closed", "cleanup_failed"):
+            return row
         await asyncio.sleep(0.02)
     pytest.fail("清理任务未结束")
 
@@ -727,10 +947,92 @@ async def test_season_creation_is_atomic_under_concurrent_requests(api: AsyncCli
     results = await asyncio.gather(
         *(api.post("/api/seasons", json={"display_name": "并发测试"}) for _ in range(2))
     )
-    assert sorted(response.status_code for response in results) == [201, 409]
+    assert sorted(response.status_code for response in results) == [201, 201]
+    listing = (await api.get("/api/seasons")).json()["items"]
+    assert [item["seq"] for item in listing] == [2, 1]
+    assert [item["is_current"] for item in listing] == [False, True]
     current = (await api.get("/api/seasons/current")).json()["season"]
     assert isinstance(current["id"], str)
     assert current["created_at"].endswith("Z")
+    assert current["seq"] == 1
+
+
+async def test_season_select_switch_and_cross_season_isolation(
+    api: AsyncClient, db: Database
+) -> None:
+    first = await create_season(api)
+    conflict = await api.post(
+        "/api/seasons",
+        json={"server_key": "test-server", "season_key": "test-season", "display_name": "重复标识"},
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "season_key_conflict"
+    second = await api.post("/api/seasons", json={"display_name": "第二赛季"})
+    assert second.status_code == 201
+    assert second.json()["seq"] == 2
+    assert second.json()["is_current"] is False
+    second_id = second.json()["id"]
+    listing = (await api.get("/api/seasons")).json()["items"]
+    assert [item["seq"] for item in listing] == [2, 1]
+
+    seed_battle(db, first)
+    page = (await api.get("/api/battles")).json()
+    assert page["total"] == 1
+    assert page["season"]["seq"] == 1
+    assert page["items"][0]["season_seq"] == 1
+
+    selected = await api.post(f"/api/seasons/{second_id}/select")
+    assert selected.status_code == 200
+    assert selected.json()["is_current"] is True
+    # 切换后检索严格限定新赛季，看不到旧赛季战报。
+    isolated = (await api.get("/api/battles")).json()
+    assert isolated["total"] == 0
+    assert isolated["season"]["seq"] == 2
+    assert (await api.post(f"/api/seasons/{second_id}/select")).status_code == 200
+
+    # 非当前赛季不允许启动采集。
+    settings = api.test_settings
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    packet = b"\xff" * 6 + b"\x00" * 6 + b"\x08\x00" + b"\x45\x00\x00\x14" + b"\x00" * 16
+    (settings.data_dir / "synthetic.pcap").write_bytes(
+        struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
+        + struct.pack("<IIII", 1700000000, 0, len(packet), len(packet))
+        + packet
+    )
+    blocked = await api.post(
+        "/api/capture/start",
+        json={"season_id": first, "source_type": "offline", "input_ref": "synthetic.pcap"},
+    )
+    assert blocked.status_code == 409
+    assert blocked.json()["error"]["code"] == "season_state_conflict"
+
+    # 存在运行中的采集会话时禁止切换当前赛季。
+    with db.transaction() as session:
+        session.execute(
+            t.capture_session.insert().values(
+                season_id=int(second_id), source_type="offline", status="running", started_at=now()
+            )
+        )
+    busy = await api.post(f"/api/seasons/{first}/select")
+    assert busy.status_code == 409
+    assert busy.json()["error"]["code"] == "capture_already_running"
+    with db.transaction() as session:
+        session.execute(
+            t.capture_session.update()
+            .where(t.capture_session.c.status == "running")
+            .values(status="stopped", ended_at=now())
+        )
+
+    # 关闭当前赛季后，当前赛季回退到最新的进行中赛季。
+    assert (
+        await api.post(f"/api/seasons/{second_id}/close", json={"confirm": True})
+    ).status_code == 202
+    closed = await wait_cleanup(api, second_id)
+    assert closed is not None and closed["status"] == "closed"
+    assert (await api.post(f"/api/seasons/{second_id}/select")).status_code == 409
+    fallback = (await api.get("/api/seasons/current")).json()["season"]
+    assert fallback is not None and fallback["id"] == first
+    assert (await api.get("/api/battles")).json()["total"] == 1
 
 
 async def test_references_create_update_and_conflict(api: AsyncClient) -> None:
@@ -957,11 +1259,14 @@ async def test_cleanup_failure_is_visible_retryable_and_preserves_dictionary(
     assert (
         await api.post(f"/api/seasons/{season}/close", json={"confirm": True})
     ).status_code == 202
-    failed = (await wait_cleanup(api))["season"]
-    assert failed["status"] == "cleanup_failed"
+    failed = await wait_cleanup(api, season)
+    assert failed is not None and failed["status"] == "cleanup_failed"
     assert failed["cleanup"]["failed_artifact_ids"] == [str(artifact)]
     assert outside.exists()
-    assert (await api.post("/api/seasons", json={"display_name": "不允许"})).status_code == 409
+    # 清理失败不阻塞创建新赛季，但当前赛季仍指向失败赛季。
+    assert (await api.post("/api/seasons", json={"display_name": "不允许"})).status_code == 201
+    current = (await api.get("/api/seasons/current")).json()["season"]
+    assert current is not None and current["status"] == "cleanup_failed"
     with db.transaction() as session:
         session.execute(
             t.managed_artifact.update()
@@ -976,7 +1281,11 @@ async def test_cleanup_failure_is_visible_retryable_and_preserves_dictionary(
     assert (
         await api.post(f"/api/seasons/{season}/close", json={"confirm": True})
     ).status_code == 202
-    assert (await wait_cleanup(api))["season"] is None
+    closed = await wait_cleanup(api, season)
+    assert closed is not None and closed["status"] == "closed"
+    # 当前赛季回退到最新的进行中赛季。
+    fallback = (await api.get("/api/seasons/current")).json()["season"]
+    assert fallback is not None and fallback["display_name"] == "不允许"
     with db.transaction() as session:
         assert session.scalar(select(func.count()).select_from(t.battle)) == 0
         assert session.scalar(select(func.count()).select_from(t.source_message)) == 0
@@ -1070,7 +1379,7 @@ def test_ingestion_is_idempotent_and_merges_configuration_detail(
     with db.transaction() as session:
         season_id = (
             session.connection()
-            .execute(t.season.insert().values(display_name="ingestion"))
+            .execute(t.season.insert().values(display_name="ingestion", seq=1, is_current=True))
             .inserted_primary_key[0]
         )
         capture_id = (
@@ -1151,6 +1460,116 @@ def test_ingestion_is_idempotent_and_merges_configuration_detail(
     with pytest.raises(AppError) as rejected:
         ingestor.ingest(config_message)
     assert rejected.value.code == "season_state_conflict"
+
+
+def _team_configuration(
+    battle_key: int, attack_skill_ref: str, defend_skill_ref: str | None = None
+) -> dict:
+    """双方均命名的满槽主力配置：3 武将 × 3 战法，攻守可用不同战法引用。"""
+    defend_skill_ref = defend_skill_ref or attack_skill_ref
+    return {
+        "battle_id": battle_key,
+        "attack_name": "甲玩家",
+        "attack_role_id": 101,
+        "defend_name": "乙玩家",
+        "defend_role_id": 102,
+        "attack_all_hero_info": (
+            "100794,36,8448,8448,0;100771,36,8448,8448,0;100474,36,8448,8448,0;"
+        ),
+        "defend_all_hero_info": (
+            "102010,35,8448,8448,0;100148,35,8448,8448,0;102007,35,8448,8448,0;"
+        ),
+        "all_skill_info": ";".join(
+            f"{position},{(attack_skill_ref if position <= 3 else defend_skill_ref)},10,"
+            f"{(attack_skill_ref if position <= 3 else defend_skill_ref)},9,"
+            f"{(attack_skill_ref if position <= 3 else defend_skill_ref)},8"
+            for position in range(1, 7)
+        )
+        + ";",
+    }
+
+
+def test_ingestion_deduplicates_player_teams_until_skills_change(db: Database) -> None:
+    moment = now()
+    with db.transaction() as session:
+        season_id = (
+            session.connection()
+            .execute(
+                t.season.insert().values(display_name="player-team-library", seq=1, is_current=True)
+            )
+            .inserted_primary_key[0]
+        )
+        capture_id = (
+            session.connection()
+            .execute(
+                t.capture_session.insert().values(
+                    season_id=season_id,
+                    source_type="offline",
+                    status="stopped",
+                    started_at=moment,
+                )
+            )
+            .inserted_primary_key[0]
+        )
+    ingestor = BattleIngestor(db, EventBus())
+
+    def ingest(
+        battle_key: int, attack_skill_ref: str, defend_skill_ref: str | None, offset_minutes: int
+    ) -> IngestOutcome:
+        configuration = _team_configuration(battle_key, attack_skill_ref, defend_skill_ref)
+        payload = json.dumps(configuration, separators=(",", ":")).encode()
+        return ingestor.ingest(
+            IngestMessage(
+                int(season_id),
+                int(capture_id),
+                "server_to_client",
+                "tcp.stream:1",
+                (moment + timedelta(minutes=offset_minutes)).replace(tzinfo=UTC),
+                DecodedFrame(payload, "decoded", configuration),
+                source_context_key="verified:synthetic",
+            )
+        )
+
+    first = ingest(3104200, "200269", None, 0)
+    assert first.source_parse_status == "parsed"
+    with db.transaction() as session:
+        assert session.scalar(select(func.count()).select_from(t.player_team)) == 2
+        rows = (
+            session.execute(select(t.player_team).order_by(t.player_team.c.identity_key))
+            .mappings()
+            .all()
+        )
+        assert [row["identity_key"] for row in rows] == ["ref:101", "ref:102"]
+        assert [row["player_name"] for row in rows] == ["甲玩家", "乙玩家"]
+        assert all(len(row["heroes"]) == 3 for row in rows)
+        assert all(len(hero["skills"]) == 3 for row in rows for hero in row["heroes"])
+
+    # 相同队伍出现在另一场战报：不新增记录，仅刷新观察时间与来源战报指针。
+    repeat = ingest(3104201, "200269", None, 30)
+    assert repeat.battle_id is not None and repeat.battle_id != first.battle_id
+    with db.transaction() as session:
+        assert session.scalar(select(func.count()).select_from(t.player_team)) == 2
+        row = (
+            session.execute(select(t.player_team).where(t.player_team.c.identity_key == "ref:101"))
+            .mappings()
+            .one()
+        )
+        assert str(row["battle_id"]) == repeat.battle_id
+
+    # 战法变化（签名不同）：该玩家新增一个队伍版本；对手队伍仍是同一支。
+    ingest(3104202, "200272", "200269", 60)
+    with db.transaction() as session:
+        assert session.scalar(select(func.count()).select_from(t.player_team)) == 3
+        versions = (
+            session.execute(
+                select(t.player_team.c.signature_hash).where(
+                    t.player_team.c.identity_key == "ref:101"
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(versions) == 2 and len(set(versions)) == 2
 
 
 async def test_protocol_identity_merges_with_screenshot_and_flags_conflict(
@@ -1242,7 +1661,9 @@ def test_ingestion_creates_side_rows_for_identity_only_details(db: Database) -> 
     with db.transaction() as session:
         season_id = (
             session.connection()
-            .execute(t.season.insert().values(display_name="identity-detail"))
+            .execute(
+                t.season.insert().values(display_name="identity-detail", seq=1, is_current=True)
+            )
             .inserted_primary_key[0]
         )
         capture_id = (
@@ -1306,7 +1727,7 @@ async def test_ingestion_isolation_expiry_concurrency_and_commit_notification(db
     with db.transaction() as session:
         season = (
             session.connection()
-            .execute(t.season.insert().values(display_name="合成隔离测试"))
+            .execute(t.season.insert().values(display_name="合成隔离测试", seq=1, is_current=True))
             .inserted_primary_key[0]
         )
         captures = [
@@ -1657,12 +2078,12 @@ async def test_array_envelope_batch_ingestion_is_atomic_and_replays_all_battles(
         assert session.scalar(select(func.count()).select_from(t.source_message)) == 3
         assert session.scalar(select(func.count()).select_from(t.battle)) == 8
     with pytest.raises(AppError), db.transaction() as session:
-        session.execute(t.season.insert().values(display_name="invalid", status="invalid"))
+        session.execute(t.season.insert().values(display_name="invalid", seq=1, status="invalid"))
 
 
 def test_transactions_rollback_and_enforce_foreign_and_unique_keys(db: Database) -> None:
     with pytest.raises(RuntimeError), db.transaction() as session:
-        session.execute(t.season.insert().values(display_name="rolled back"))
+        session.execute(t.season.insert().values(display_name="rolled back", seq=1))
         raise RuntimeError("synthetic rollback")
     with db.transaction() as session:
         assert session.scalar(select(func.count()).select_from(t.season)) == 0
@@ -1673,7 +2094,7 @@ def test_transactions_rollback_and_enforce_foreign_and_unique_keys(db: Database)
     with db.transaction() as session:
         season_id = (
             session.connection()
-            .execute(t.season.insert().values(display_name="constraints"))
+            .execute(t.season.insert().values(display_name="constraints", seq=1, is_current=True))
             .inserted_primary_key[0]
         )
         capture_id = (
@@ -1711,6 +2132,7 @@ async def test_restart_resumes_closing_season_and_stops_stale_sessions(
                 t.season.insert().values(
                     display_name="restart",
                     status="closing",
+                    seq=1,
                     context_json={"_cleanup": {"task_id": "restart-test"}},
                 )
             )
@@ -1732,8 +2154,9 @@ async def test_restart_resumes_closing_season_and_stops_stale_sessions(
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app), base_url="http://testserver") as api,
     ):
-        result = await wait_cleanup(api)
-        assert result["season"] is None
+        result = await wait_cleanup(api, str(identifier))
+        assert result is not None and result["status"] == "closed"
+        assert (await api.get("/api/seasons/current")).json()["season"] is None
     with db.transaction() as session:
         assert (
             session.scalar(select(t.season.c.status).where(t.season.c.id == identifier)) == "closed"
@@ -1824,7 +2247,9 @@ async def test_real_http_sse_delivers_committed_cleanup_event(
                             name = line[6:].strip()
                         if line.startswith("data:"):
                             payload = json.loads(line[5:])
-                            break
+                            # 创建赛季会先发 season.changed，跳过直到清理事件。
+                            if name == "season.cleanup":
+                                break
                     assert name == "season.cleanup"
                     assert payload["season_id"] == season_id
                     assert payload["updated_at"].endswith("Z")

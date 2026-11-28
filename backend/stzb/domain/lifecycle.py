@@ -6,13 +6,13 @@ from pathlib import Path
 from threading import Lock
 from uuid import uuid4
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, true
 
 from stzb.api.inputs import SeasonCreate
 from stzb.core.errors import AppError
 from stzb.core.events import EventBus
 from stzb.core.files import managed_path
-from stzb.domain.catalog import Data, current_season, now, require, season_public
+from stzb.domain.catalog import Data, now, require, season_public
 from stzb.storage import tables as t
 from stzb.storage.database import Database
 
@@ -30,17 +30,83 @@ class Seasons:
         self._retry: set[str] = set()
         self._shutting_down = False
 
+    def list(self) -> Data:
+        with self.db.transaction() as session:
+            rows = (
+                session.execute(
+                    select(t.season).order_by(t.season.c.seq.desc(), t.season.c.id.desc())
+                )
+                .mappings()
+                .all()
+            )
+        return {"items": [season_public(row) for row in rows]}
+
+    def select(self, identifier: str) -> Data:
+        with self.db.transaction(serialized=True) as session:
+            row = require(session, t.season, identifier)
+            if row["status"] != "active":
+                raise AppError(
+                    "season_state_conflict", "仅进行中的赛季可设为当前赛季", status_code=409
+                )
+            running = session.scalar(
+                select(func.count())
+                .select_from(t.capture_session)
+                .where(t.capture_session.c.status.in_(["starting", "running"]))
+            )
+            if running:
+                raise AppError(
+                    "capture_already_running", "采集运行中，禁止切换当前赛季", status_code=409
+                )
+            session.execute(
+                t.season.update()
+                .where(t.season.c.is_current == true())
+                .values(is_current=False, updated_at=now())
+            )
+            session.execute(
+                t.season.update()
+                .where(t.season.c.id == int(identifier))
+                .values(is_current=True, updated_at=now())
+            )
+            result = season_public(require(session, t.season, identifier))
+        self.events.publish("season.changed", identifier, identifier)
+        return result
+
     def create(self, data: SeasonCreate) -> Data:
         with self.db.transaction(serialized=True) as session:
-            if current_season(session) is not None:
-                raise AppError("season_state_conflict", "当前赛季尚未结束清理", status_code=409)
+            keys = data.model_dump()
+            # 仅非空标识参与查重；留空表示未知，不做身份约束。
+            conditions = [t.season.c.status != "closed"]
+            for key in ("server_key", "season_key"):
+                if keys[key] is not None:
+                    conditions.append(t.season.c[key] == keys[key])
+            conflict = (
+                session.scalar(select(t.season.c.id).where(*conditions))
+                if len(conditions) > 1
+                else None
+            )
+            if conflict is not None:
+                raise AppError("season_key_conflict", "同标识赛季尚未结束清理", status_code=409)
+            seq = int(session.scalar(select(func.max(t.season.c.seq))) or 0) + 1
+            has_current = (
+                session.scalar(
+                    select(t.season.c.id).where(t.season.c.is_current == true()).limit(1)
+                )
+                is not None
+            )
             result = session.connection().execute(
                 t.season.insert().values(
-                    **data.model_dump(), status="active", created_at=now(), updated_at=now()
+                    **keys,
+                    status="active",
+                    seq=seq,
+                    is_current=not has_current,
+                    created_at=now(),
+                    updated_at=now(),
                 )
             )
             assert result.inserted_primary_key is not None
             created = season_public(require(session, t.season, result.inserted_primary_key[0]))
+        if created["is_current"]:
+            self.events.publish("season.changed", created["id"], created["id"])
         return created
 
     def begin_close(self, identifier: str) -> Data:
@@ -64,6 +130,7 @@ class Seasons:
                     ("source_messages", t.source_message),
                     ("siege_events", t.siege_event),
                     ("team_observations", t.team_observation),
+                    ("player_teams", t.player_team),
                     ("artifacts", t.managed_artifact),
                 )
             }
@@ -109,6 +176,7 @@ class Seasons:
                     ("capture_sessions", t.capture_session),
                     ("roster_snapshots", t.roster_snapshot),
                     ("team_observations", t.team_observation),
+                    ("player_teams", t.player_team),
                 )
             }
             return {"season_id": identifier, "status": row["status"], "estimated_counts": counts}
@@ -220,6 +288,7 @@ class Seasons:
                         updated_at=now(),
                     )
                 )
+        fallback = None
         with self.db.transaction(serialized=True) as session:
             row = require(session, t.season, identifier)
             context = dict(row["context_json"] or {})
@@ -240,6 +309,7 @@ class Seasons:
                 for table in (
                     t.battle,
                     t.team_observation,
+                    t.player_team,
                     t.siege_event,
                     t.roster_snapshot,
                     t.source_message,
@@ -252,12 +322,29 @@ class Seasons:
                     .where(t.season.c.id == int(identifier))
                     .values(
                         status="closed",
+                        is_current=False,
                         cleanup_completed_at=now(),
                         context_json={"_cleanup": cleanup},
                         updated_at=now(),
                     )
                 )
+                fallback = None
+                if row["is_current"]:
+                    fallback = session.scalar(
+                        select(t.season.c.id)
+                        .where(t.season.c.status == "active", t.season.c.id != int(identifier))
+                        .order_by(t.season.c.id.desc())
+                        .limit(1)
+                    )
+                    if fallback is not None:
+                        session.execute(
+                            t.season.update()
+                            .where(t.season.c.id == fallback)
+                            .values(is_current=True, updated_at=now())
+                        )
         self.events.publish("season.cleanup", identifier, identifier)
+        if fallback is not None:
+            self.events.publish("season.changed", str(fallback), str(fallback))
 
     def shutdown(self) -> None:
         with self._lock:

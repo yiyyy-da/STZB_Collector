@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from stzb.core.errors import AppError
 from stzb.core.events import EventBus
-from stzb.domain.catalog import now, require
+from stzb.domain.catalog import Catalog, now, require
 from stzb.parser import PARSER_VERSION, BattleParseResult, SideSnapshot, parse_battle_messages
 from stzb.protocol import DecodedFrame
 from stzb.storage import tables as t
@@ -241,6 +241,8 @@ class BattleIngestor:
         summary = dict(battle["raw_summary_json"] or {})
         conflicts = list(summary.get("conflicts", []))
         self._snapshots(session, battle_id, result, source_id, conflicts)
+        if result.sides or result.side_info:
+            self._sync_player_teams(session, battle_id, message.season_id, captured)
         pending = list(summary.get("pending_stats", []))
         pending.extend(
             {**asdict(stat), "source_message_id": str(source_id)} for stat in result.stats
@@ -519,6 +521,75 @@ class BattleIngestor:
                             .where(t.battle_skill.c.id == row["id"])
                             .values(slot_status="configured")
                         )
+
+    def _sync_player_teams(
+        self, session: Session, battle_id: int, season_id: int, captured: datetime
+    ) -> None:
+        """把满槽主力阵容按 玩家+队伍签名 去重写入队伍库；战法变化签名不同，自动成新版本。"""
+        sides = list(
+            session.execute(
+                select(t.battle_side, t.battle.c.battle_key, t.battle.c.last_seen_at)
+                .join(t.battle, t.battle_side.c.battle_id == t.battle.c.id)
+                .where(t.battle_side.c.battle_id == battle_id)
+            ).mappings()
+        )
+        items = Catalog.battle_side_team_items(session, sides)
+        # 土地/城池守军等 NPC 战报整场排除：要求双方 side 均已命名。
+        if sum(item["player_name"] is not None for item in items) < 2:
+            return
+        battle_seen = max(side["last_seen_at"] for side in sides)
+        for item in items:
+            if item["player_name"] is None or not Catalog.is_full_lineup(item["heroes"]):
+                continue
+            player_ref = item["_player_ref"]
+            identity_key = f"ref:{player_ref}" if player_ref else f"name:{item['player_name']}"
+            digest = Catalog.team_signature_hash(item["heroes"])
+            row = _find(
+                session,
+                t.player_team,
+                season_id=season_id,
+                identity_key=identity_key,
+                signature_hash=digest,
+            )
+            if row is None:
+                _insert(
+                    session,
+                    t.player_team,
+                    {
+                        "season_id": season_id,
+                        "identity_key": identity_key,
+                        "player_ref": player_ref,
+                        "player_name": item["player_name"],
+                        "alliance_name": item["alliance_name"],
+                        "signature_hash": digest,
+                        "heroes": item["heroes"],
+                        "battle_id": battle_id,
+                        "first_seen_at": captured,
+                        "last_seen_at": battle_seen,
+                    },
+                )
+                continue
+            values: Data = {
+                # 队伍的观察时间跟随来源战报时间，而非本条消息的入库时刻。
+                "last_seen_at": max(battle_seen, row["last_seen_at"]),
+                "player_ref": player_ref or row["player_ref"],
+                "player_name": item["player_name"],
+                "alliance_name": item["alliance_name"] or row["alliance_name"],
+            }
+            # 仅当来源战报不早于已记录的来源战报时，才切换指针并刷新阵容快照。
+            recorded_seen = (
+                session.scalar(
+                    select(t.battle.c.last_seen_at).where(t.battle.c.id == row["battle_id"])
+                )
+                if row["battle_id"] is not None
+                else None
+            )
+            if recorded_seen is None or battle_seen >= recorded_seen:
+                values["battle_id"] = battle_id
+                values["heroes"] = item["heroes"]
+            session.execute(
+                t.player_team.update().where(t.player_team.c.id == row["id"]).values(**values)
+            )
 
     def _statistics(
         self, session: Session, battle_id: int, pending: list[Data], conflicts: list[Data]

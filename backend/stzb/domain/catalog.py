@@ -1,9 +1,11 @@
 """持久化查询与资料维护；不在 API 路由内拼接 SQL。"""
 
+import json
 from datetime import UTC, datetime
+from hashlib import sha256
 from typing import Any
 
-from sqlalchemy import RowMapping, Select, func, select
+from sqlalchemy import RowMapping, Select, distinct, func, select, true
 from sqlalchemy.orm import Session
 
 from stzb.api.inputs import (
@@ -51,11 +53,7 @@ def require(session: Session, table: Any, identifier: str | int) -> RowMapping:
 
 def current_season(session: Session) -> RowMapping | None:
     return (
-        session.execute(
-            select(t.season).where(t.season.c.status != "closed").order_by(t.season.c.id.desc())
-        )
-        .mappings()
-        .first()
+        session.execute(select(t.season).where(t.season.c.is_current == true())).mappings().first()
     )
 
 
@@ -437,6 +435,7 @@ class Catalog:
                 if limit is None
                 else [self.battle_summary(session, row) for row in rows]
             )
+            items = [{**item, "season_seq": season["seq"]} for item in items]
             return page_result(items, total, query.page, query.page_size, season)
 
     @staticmethod
@@ -466,16 +465,14 @@ class Catalog:
             return {"items": self.source_rows(session, battle["id"], battle["season_id"])}
 
     @classmethod
-    def _player_team_side_items(cls, session: Session, sides: list[RowMapping]) -> list[Data]:
+    def battle_side_team_items(cls, session: Session, sides: list[RowMapping]) -> list[Data]:
         hero = t.battle_hero
         items: list[Data] = []
         for record in sides:
             items.append(
                 {
-                    "source": "battle",
-                    "observed_at": record["last_seen_at"].replace(tzinfo=UTC),
                     "player_name": record["player_name"],
-                    "team_name": None,
+                    "alliance_name": record["alliance_name"],
                     "side_code": record["side_code"],
                     "battle_id": str(record["battle_id"]),
                     "battle_key": record["battle_key"],
@@ -546,71 +543,130 @@ class Catalog:
                 )
         return items
 
-    def player_teams(self, query: PlayerTeamQuery) -> Data:
+    @staticmethod
+    def _resolve_team_reference_names(session: Session, heroes: list[Data]) -> None:
+        """按 ref 实时解析字典名并覆盖快照；补录映射后旧队伍记录立即生效。"""
+        grouped: dict[str, set[str]] = {}
+        for hero in heroes:
+            if hero.get("hero_ref"):
+                grouped.setdefault("hero", set()).add(str(hero["hero_ref"]))
+            for skill in hero.get("skills", []):
+                if skill.get("skill_ref") and skill.get("slot_status") != "confirmed_empty":
+                    grouped.setdefault("skill", set()).add(str(skill["skill_ref"]))
+        names: dict[str, dict[str, str]] = {}
+        for reference_type, refs in grouped.items():
+            rows = session.execute(
+                select(t.reference_data.c.external_id, t.reference_data.c.display_name).where(
+                    t.reference_data.c.reference_type == reference_type,
+                    t.reference_data.c.external_id.in_(refs),
+                    t.reference_data.c.status == "active",
+                )
+            ).mappings()
+            names[reference_type] = {str(row["external_id"]): row["display_name"] for row in rows}
+        for hero in heroes:
+            hero["hero_name"] = names.get("hero", {}).get(
+                str(hero.get("hero_ref")), hero.get("hero_name")
+            )
+            for skill in hero.get("skills", []):
+                if skill.get("slot_status") != "confirmed_empty":
+                    skill["skill_name"] = names.get("skill", {}).get(
+                        str(skill.get("skill_ref")), skill.get("skill_name")
+                    )
+
+    def player_teams(self, query: PlayerTeamQuery, *, limit: int | None = None) -> Data:
         with self.db.transaction() as session:
             season = current_season(session)
             if season is None:
                 return page_result([], 0, query.page, query.page_size)
-            sides = list(
-                session.execute(
-                    select(t.battle_side, t.battle.c.battle_key, t.battle.c.last_seen_at)
-                    .join(t.battle, t.battle_side.c.battle_id == t.battle.c.id)
-                    .where(
-                        t.battle.c.season_id == season["id"],
-                        t.battle_side.c.player_name.contains(query.player_name, autoescape=True),
-                    )
-                    .order_by(t.battle.c.last_seen_at.desc(), t.battle_side.c.id.desc())
-                ).mappings()
-            )
-            items = self._player_team_side_items(session, sides)
+            # 队伍库在入库时已按 玩家+队伍签名 去重（NPC 与非满槽阵容不进库）。
+            filters = [t.player_team.c.season_id == season["id"]]
+            if query.player_name is not None:
+                filters.append(
+                    t.player_team.c.player_name.contains(query.player_name, autoescape=True)
+                )
+            if query.alliance_name is not None:
+                filters.append(t.player_team.c.alliance_name == query.alliance_name)
             rows = list(
                 session.execute(
-                    select(t.team_observation)
-                    .where(
-                        t.team_observation.c.season_id == season["id"],
-                        t.team_observation.c.player_name.contains(
-                            query.player_name, autoescape=True
-                        ),
-                    )
-                    .order_by(
-                        t.team_observation.c.observed_at.desc(), t.team_observation.c.id.desc()
-                    )
+                    select(t.player_team, t.battle.c.battle_key)
+                    .join(t.battle, t.player_team.c.battle_id == t.battle.c.id, isouter=True)
+                    .where(*filters)
+                    .order_by(t.player_team.c.last_seen_at.desc(), t.player_team.c.id.desc())
                 ).mappings()
             )
-            for row in rows:
-                items.append(
-                    {
-                        "source": "team_observation",
-                        "observed_at": row["observed_at"].replace(tzinfo=UTC),
-                        "player_name": row["player_name"],
-                        "team_name": row["team_name"],
-                        "side_code": None,
-                        "battle_id": None,
-                        "battle_key": None,
-                        "heroes": [
-                            {
-                                "position_no": hero["position"],
-                                "position_status": None,
-                                "hero_ref": None,
-                                "hero_name": hero["name"],
-                                "hero_level": hero["level"],
-                                "skills": [
-                                    {
-                                        "slot_no": skill["slot"],
-                                        "skill_ref": None,
-                                        "skill_name": skill["name"],
-                                        "skill_level": skill["level"],
-                                        "slot_status": "configured",
-                                    }
-                                    for skill in hero["skills"]
-                                ],
-                            }
-                            for hero in row["heroes"]
-                        ],
-                        "_id": row["id"],
-                        "_player_ref": None,
-                    }
+            items = [
+                {
+                    "source": "battle",
+                    "observed_at": row["last_seen_at"].replace(tzinfo=UTC),
+                    "player_name": row["player_name"],
+                    "alliance_name": row["alliance_name"],
+                    "team_name": None,
+                    "side_code": None,
+                    "battle_id": (str(row["battle_id"]) if row["battle_id"] is not None else None),
+                    "battle_key": row["battle_key"],
+                    "heroes": row["heroes"],
+                    "_player_ref": row["player_ref"],
+                }
+                for row in rows
+            ]
+            # heroes 是入库时固化的快照；字典名按 ref 实时覆盖，补录映射即时生效。
+            for item in items:
+                if item["source"] == "battle":
+                    self._resolve_team_reference_names(session, item["heroes"])
+            # 截图录入的队伍没有同盟字段，按同盟筛选时无法匹配。
+            if query.alliance_name is None:
+                filters = [t.team_observation.c.season_id == season["id"]]
+                if query.player_name is not None:
+                    filters.append(
+                        t.team_observation.c.player_name.contains(
+                            query.player_name, autoescape=True
+                        )
+                    )
+                rows = list(
+                    session.execute(
+                        select(t.team_observation)
+                        .where(*filters)
+                        .order_by(
+                            t.team_observation.c.observed_at.desc(), t.team_observation.c.id.desc()
+                        )
+                    ).mappings()
                 )
+            if query.alliance_name is None:
+                for row in rows:
+                    items.append(
+                        {
+                            "source": "team_observation",
+                            "observed_at": row["observed_at"].replace(tzinfo=UTC),
+                            "player_name": row["player_name"],
+                            "alliance_name": None,
+                            "team_name": row["team_name"],
+                            "side_code": None,
+                            "battle_id": None,
+                            "battle_key": None,
+                            "heroes": [
+                                {
+                                    "position_no": hero["position"],
+                                    "position_status": None,
+                                    "hero_ref": None,
+                                    "hero_name": hero["name"],
+                                    "hero_level": hero["level"],
+                                    "skills": [
+                                        {
+                                            "slot_no": skill["slot"],
+                                            "skill_ref": None,
+                                            "skill_name": skill["name"],
+                                            "skill_level": skill["level"],
+                                            "slot_status": "configured",
+                                        }
+                                        for skill in hero["skills"]
+                                    ],
+                                }
+                                for hero in row["heroes"]
+                            ],
+                            "_id": row["id"],
+                            "_player_ref": None,
+                        }
+                    )
             items.sort(key=lambda item: (item["observed_at"], item["source"]), reverse=True)
             seen: set[tuple[str, tuple[Any, ...]]] = set()
             unique: list[Data] = []
@@ -623,8 +679,10 @@ class Catalog:
                 if key is not None:
                     seen.add(key)
             for item in unique:
-                del item["_id"]
+                item.pop("_id", None)
                 del item["_player_ref"]
+            if limit is not None:
+                return page_result(unique, len(unique), 1, max(len(unique), 1), season)
             start = (query.page - 1) * query.page_size
             return page_result(
                 unique[start : start + query.page_size],
@@ -633,6 +691,42 @@ class Catalog:
                 query.page_size,
                 season,
             )
+
+    def player_team_alliances(self) -> Data:
+        with self.db.transaction() as session:
+            season = current_season(session)
+            if season is None:
+                return {"items": [], "updated_at": datetime.now(UTC), "season": None}
+            rows = session.execute(
+                select(
+                    t.player_team.c.alliance_name,
+                    func.count().label("team_count"),
+                    func.count(
+                        distinct(
+                            func.coalesce(t.player_team.c.player_ref, t.player_team.c.player_name)
+                        )
+                    ).label("player_count"),
+                )
+                .where(
+                    t.player_team.c.season_id == season["id"],
+                    t.player_team.c.alliance_name.is_not(None),
+                    t.player_team.c.alliance_name != "",
+                )
+                .group_by(t.player_team.c.alliance_name)
+                .order_by(func.count().desc(), t.player_team.c.alliance_name)
+            ).mappings()
+            return {
+                "items": [
+                    {
+                        "alliance_name": row["alliance_name"],
+                        "team_count": int(row["team_count"]),
+                        "player_count": int(row["player_count"]),
+                    }
+                    for row in rows
+                ],
+                "updated_at": datetime.now(UTC),
+                "season": season_public(season),
+            }
 
     @staticmethod
     def _team_signature(heroes: list[Data]) -> tuple[Any, ...]:
@@ -647,6 +741,25 @@ class Catalog:
             )
             for hero in sorted(heroes, key=lambda hero: hero["position_no"])
         )
+
+    @staticmethod
+    def is_full_lineup(heroes: list[Data]) -> bool:
+        # 主力队伍：3 个武将齐全且每将 3 个战法槽全部已配置。
+        return len(heroes) == 3 and all(
+            len(hero["skills"]) == 3
+            and all(
+                skill["slot_status"] == "configured" and skill["skill_ref"] is not None
+                for skill in hero["skills"]
+            )
+            for hero in heroes
+        )
+
+    @staticmethod
+    def team_signature_hash(heroes: list[Data]) -> bytes:
+        payload = json.dumps(
+            Catalog._team_signature(heroes), ensure_ascii=False, separators=(",", ":")
+        )
+        return sha256(payload.encode("utf-8")).digest()
 
     @staticmethod
     def _reference_name(reference_type: str, external_id: Any) -> Any:
@@ -726,6 +839,8 @@ class Catalog:
                 {**source, "source_message_id": source["id"]}
                 for source in self.source_rows(session, battle["id"], battle["season_id"])
             ]
+            season_row = require(session, t.season, battle["season_id"])
+            result["season"] = season_public(season_row)
             return result
 
     @staticmethod

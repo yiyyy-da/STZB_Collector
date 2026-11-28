@@ -25,8 +25,11 @@ onUnmounted(() => stop?.())
     <span
       >当前赛季：{{
         status
-          ? (status.season?.display_name ??
-            (status.season_status === 'available' ? '未创建' : '不可查询'))
+          ? status.season
+            ? `S${status.season.seq} ${status.season.display_name}`
+            : status.season_status === 'available'
+              ? '未创建'
+              : '不可查询'
           : '加载中'
       }}</span
     ><span>采集：{{ status ? label(status.capture.status) : '加载中' }}</span

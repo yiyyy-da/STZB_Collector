@@ -1,23 +1,46 @@
 <script setup lang="ts">
 import { ref, shallowRef } from 'vue'
-import { get, time, type Schema } from '../api'
+import { get, download, time, type Schema, type Query } from '../api'
 import Pager from '../components/Pager.vue'
 import RequestState from '../components/RequestState.vue'
-import { useRequest } from '../useRequest'
+import { useRequest, useAction } from '../useRequest'
 
 type Page = Schema['Page_PlayerTeamItem_']
 type Item = Schema['PlayerTeamItem']
 const name = ref('')
-const applied = shallowRef<{ name: string; page: number } | null>(null)
+const alliance = ref('')
+const applied = shallowRef<{ name: string; alliance: string; page: number } | null>(null)
+const appliedFilters = shallowRef<Query>({})
 const { data, loading, error, reload } = useRequest(async () => {
   const current = applied.value
   if (!current) return null
-  return await get<Page>('/player-teams', { player_name: current.name, page: current.page })
+  return await get<Page>('/player-teams', {
+    player_name: current.name || undefined,
+    alliance_name: current.alliance || undefined,
+    page: current.page,
+  })
 })
+const alliances = useRequest(() => get<Schema['PlayerTeamAlliances']>('/player-teams/alliances'))
+function filters(): Query {
+  const query: Query = {}
+  if (alliance.value) query.alliance_name = alliance.value
+  const playerName = name.value.trim()
+  if (playerName) query.player_name = playerName
+  return query
+}
 function search() {
-  const value = name.value.trim()
-  if (!value) return
-  applied.value = { name: value, page: 1 }
+  const query = filters()
+  if (!Object.keys(query).length) return
+  appliedFilters.value = query
+  applied.value = {
+    name: String(query.player_name ?? ''),
+    alliance: String(query.alliance_name ?? ''),
+    page: 1,
+  }
+  void reload()
+}
+function refreshAll() {
+  void alliances.reload()
   void reload()
 }
 function changePage(next: number) {
@@ -25,8 +48,12 @@ function changePage(next: number) {
   applied.value = { ...applied.value, page: next }
   void reload()
 }
+const action = useAction()
+function exportData() {
+  void action.run(() => download('player_teams', appliedFilters.value))
+}
 const sourceLabels: Record<Item['source'], string> = {
-  battle: '战报快照',
+  battle: '战报采集',
   team_observation: '截图录入',
 }
 const sideLabels = { attack: '攻方', defend: '守方' }
@@ -41,32 +68,60 @@ function skillTitle(skill: Item['heroes'][number]['skills'][number]) {
 
 <template>
   <section>
-    <h2>按玩家查询队伍</h2>
+    <h2>按玩家或同盟查询队伍</h2>
     <p class="muted">
-      合并展示已采集战报中的队伍快照与截图录入的队伍记录（仅当前赛季），玩家名称模糊包含匹配，只显示武将名称与战法配置。同一玩家的相同队伍配置只展示最近一次采集，等级变化不算新队伍。
+      合并展示队伍库（采集战报时按玩家与阵容去重入库的主力队伍，战法变化会保留为新版本）与截图录入的队伍记录（仅当前赛季），玩家名称模糊包含匹配，只显示武将名称与战法配置。相同队伍配置只展示最近一次采集，等级变化不算新队伍。选择同盟可查看该同盟全部已录入玩家的队伍；截图录入的队伍没有同盟字段，不参与同盟筛选。
     </p>
     <form class="filters" @submit.prevent="search">
+      <label
+        >同盟<select v-model="alliance">
+          <option value="">全部（未选择）</option>
+          <option
+            v-for="item in alliances.data.value?.items"
+            :key="item.alliance_name"
+            :value="item.alliance_name"
+          >
+            {{ item.alliance_name }}（{{ item.player_count }} 名玩家 / {{ item.team_count }}
+            支队伍）
+          </option>
+        </select></label
+      >
       <label>玩家名称<input v-model="name" maxlength="128" /></label>
-      <button :disabled="!name.trim() || loading">查询</button>
+      <button :disabled="loading || (!name.trim() && !alliance)">查询</button>
+      <button
+        v-if="alliances.data.value?.items.length"
+        :disabled="loading"
+        @click.prevent="refreshAll"
+      >
+        刷新同盟
+      </button>
     </form>
     <template v-if="applied">
       <div class="actions">
         <h2>查询结果</h2>
-        <button :disabled="loading" @click="reload">刷新</button>
+        <button :disabled="loading" @click="refreshAll">刷新</button>
+        <button :disabled="action.busy.value || !data?.total" @click="exportData">
+          导出当前结果 Excel
+        </button>
       </div>
-      <RequestState :loading="loading" :error="error" :empty="!!data && !data.total" />
+      <RequestState
+        :loading="loading"
+        :error="error || action.error.value"
+        :empty="!!data && !data.total"
+      />
       <template v-if="data?.items.length">
         <p class="muted">
-          赛季：{{ data.season?.display_name ?? '无当前赛季' }} · 查询时间：{{
-            time(data.updated_at)
+          赛季：{{
+            data.season ? `S${data.season.seq} ${data.season.display_name}` : '无当前赛季'
           }}
-          · 共 {{ data.total }} 支队伍
+          · 查询时间：{{ time(data.updated_at) }} · 共 {{ data.total }} 支队伍
         </p>
         <article v-for="(item, index) in data.items" :key="index" class="team-record">
           <div class="record-meta">
             <span>{{ sourceLabels[item.source] }}</span>
             <span v-if="item.side_code">{{ sideLabels[item.side_code] }}</span>
             <span>{{ item.player_name ?? '玩家未知' }}</span>
+            <span v-if="item.alliance_name">{{ item.alliance_name }}</span>
             <span v-if="item.team_name">{{ item.team_name }}</span>
             <span class="muted"
               >{{ item.source === 'battle' ? '采集于' : '录入于' }}

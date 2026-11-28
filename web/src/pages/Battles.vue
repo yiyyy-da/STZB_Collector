@@ -103,15 +103,13 @@ function exportData() {
     />
     <template v-if="data"
       ><p class="muted">
-        赛季：{{ data.season?.display_name ?? '无当前赛季' }} · 查询时间：{{
-          time(data.updated_at)
-        }}
-        · 共 {{ data.total }} 条快照记录
+        赛季：{{ data.season ? `S${data.season.seq} ${data.season.display_name}` : '无当前赛季' }} ·
+        查询时间：{{ time(data.updated_at) }} · 共 {{ data.total }} 条快照记录
       </p>
       <article v-for="item in data.items" :key="item.id" class="team-record">
         <div class="actions record-meta">
           <span
-            >来源战报
+            ><span class="muted">S{{ item.season_seq }}</span> · 来源战报
             <RouterLink :to="`/battles/${item.id}`">{{ item.battle_key }}</RouterLink></span
           >
           <span class="muted">采集于 {{ time(item.last_seen_at) }}</span>

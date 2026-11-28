@@ -14,6 +14,8 @@ class SeasonView(BaseModel):
     season_key: str | None
     display_name: str
     status: Literal["active", "closing", "closed", "cleanup_failed"]
+    seq: int
+    is_current: bool
     started_at: datetime | None
     closed_at: datetime | None
     cleanup_completed_at: datetime | None
@@ -21,6 +23,10 @@ class SeasonView(BaseModel):
     updated_at: datetime
     context_json: dict[str, JsonValue]
     cleanup: dict[str, JsonValue] | None = None
+
+
+class SeasonList(BaseModel):
+    items: list[SeasonView]
 
 
 class CurrentSeason(BaseModel):
@@ -147,6 +153,7 @@ class SideSummary(BaseModel):
 
 
 class BattleSummary(BattleView):
+    season_seq: int
     attack_summary: SideSummary
     defend_summary: SideSummary
 
@@ -209,11 +216,24 @@ class PlayerTeamItem(BaseModel):
     source: Literal["battle", "team_observation"]
     observed_at: datetime
     player_name: str | None
+    alliance_name: str | None = None
     team_name: str | None
     side_code: Literal["attack", "defend"] | None
     battle_id: str | None
     battle_key: str | None
     heroes: list[PlayerTeamHeroView]
+
+
+class PlayerTeamAllianceItem(BaseModel):
+    alliance_name: str
+    team_count: int
+    player_count: int
+
+
+class PlayerTeamAlliances(BaseModel):
+    items: list[PlayerTeamAllianceItem]
+    updated_at: datetime
+    season: SeasonView | None
 
 
 class SourceView(BaseModel):
@@ -239,6 +259,7 @@ class Sources(BaseModel):
 
 
 class BattleDetail(BattleView):
+    season: SeasonView | None
     sides: list[SideView]
     sources: list[SourceView]
 

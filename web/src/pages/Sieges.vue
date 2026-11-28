@@ -115,7 +115,15 @@ watch(revision, () => {
       :empty="list.data.value?.items.length === 0"
     />
     <template v-if="list.data.value"
-      ><div class="table-wrap">
+      ><p class="muted">
+        赛季：{{
+          list.data.value.season
+            ? `S${list.data.value.season.seq} ${list.data.value.season.display_name}`
+            : '无当前赛季'
+        }}
+        · 共 {{ list.data.value.total }} 条攻城事件
+      </p>
+      <div class="table-wrap">
         <table>
           <thead>
             <tr>

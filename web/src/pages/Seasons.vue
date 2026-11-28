@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import { get, send, download, label, time, type Schema } from '../api'
-import { status, statusError, refreshStatus } from '../state'
+import { status, statusError, refreshStatus, revision } from '../state'
 import { useAction } from '../useRequest'
 const form = reactive<Schema['SeasonCreate']>({ display_name: '', server_key: '', season_key: '' })
 const { busy, error, message, run } = useAction()
+const seasons = ref<Schema['SeasonList']['items']>([])
 const preview = ref<Schema['ClosePreview'] | null>(null)
 const confirmation = ref('')
 const counts: Record<string, string> = {
@@ -23,6 +24,17 @@ watch(
     confirmation.value = ''
   },
 )
+async function loadSeasons() {
+  try {
+    seasons.value = (await get<Schema['SeasonList']>('/seasons')).items
+  } catch {
+    // 列表加载失败时保留旧数据，错误经全局状态提示。
+  }
+}
+onMounted(() => {
+  void loadSeasons()
+})
+watch(revision, () => void loadSeasons())
 function create() {
   return run(async () => {
     await send('/seasons', {
@@ -31,26 +43,29 @@ function create() {
       season_key: form.season_key || null,
     })
     message.value = '赛季已创建。'
+    form.display_name = ''
     await refreshStatus()
+    await loadSeasons()
   })
 }
-function inspect() {
+function selectSeason(id: string) {
   return run(async () => {
+    await send(`/seasons/${id}/select`, null)
+    message.value = '已切换当前赛季。'
     preview.value = null
     confirmation.value = ''
-    if (!status.value?.season) throw new Error('当前无赛季')
-    preview.value = await get<Schema['ClosePreview']>(
-      `/seasons/${status.value.season.id}/cleanup-preview`,
-    )
+    await refreshStatus()
+    await loadSeasons()
   })
+}
+async function inspect(id: string) {
+  preview.value = null
+  confirmation.value = ''
+  preview.value = await get<Schema['ClosePreview']>(`/seasons/${id}/cleanup-preview`)
 }
 function close() {
   return run(async () => {
-    if (
-      !preview.value ||
-      confirmation.value !== preview.value.season_id ||
-      preview.value.season_id !== status.value?.season?.id
-    )
+    if (!preview.value || confirmation.value !== preview.value.season_id)
       throw new Error('确认内容已失效，请重新预览')
     const result = await send<Schema['CloseResult']>(`/seasons/${preview.value.season_id}/close`, {
       confirm: true,
@@ -61,6 +76,7 @@ function close() {
     preview.value = null
     confirmation.value = ''
     await refreshStatus()
+    await loadSeasons()
   })
 }
 </script>
@@ -70,6 +86,8 @@ function close() {
     <button @click="refreshStatus">刷新赛季状态</button
     ><template v-if="status?.season"
       ><dl>
+        <dt>编号</dt>
+        <dd>S{{ status.season.seq }}</dd>
         <dt>名称 / 内部 ID</dt>
         <dd>{{ status.season.display_name }} / {{ status.season.id }}</dd>
         <dt>区服 / 赛季标识</dt>
@@ -81,17 +99,61 @@ function close() {
       </dl>
       <p v-if="status.season.cleanup" class="notice">清理任务状态（失败保留重试信息）：</p>
       <pre v-if="status.season.cleanup">{{ JSON.stringify(status.season.cleanup, null, 2) }}</pre>
+      <div class="actions">
+        <button :disabled="busy" @click="run(() => download('battles'))">
+          导出当前赛季战报 Excel</button
+        ><button :disabled="busy" @click="run(() => download('sieges'))">
+          导出当前赛季攻城 Excel
+        </button>
+      </div>
     </template>
     <p v-else>
       {{
         status?.season_status === 'available'
-          ? '尚无当前赛季，请创建后再采集。'
+          ? '尚无选中赛季，请在下方创建或从列表中切换。'
           : '赛季暂不可查询，请先检查数据库与迁移状态。'
       }}
     </p>
   </section>
-  <section v-if="status?.season_status === 'available' && !status.season">
-    <h2>创建赛季</h2>
+  <section v-if="status?.season_status === 'available'">
+    <h2>赛季列表</h2>
+    <p class="notice">所有页面仅检索选中的当前赛季；不同赛季数据互相隔离，不可跨赛季检索。</p>
+    <table v-if="seasons.length">
+      <thead>
+        <tr>
+          <th>编号</th>
+          <th>名称</th>
+          <th>区服 / 赛季标识</th>
+          <th>状态</th>
+          <th>创建时间</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="item in seasons" :key="item.id">
+          <td>S{{ item.seq }}{{ item.is_current ? '（当前）' : '' }}</td>
+          <td>{{ item.display_name }}</td>
+          <td>{{ item.server_key ?? '未知' }} / {{ item.season_key ?? '未知' }}</td>
+          <td>{{ label(item.status) }}</td>
+          <td>{{ time(item.created_at) }}</td>
+          <td>
+            <button
+              :disabled="busy || item.is_current || item.status !== 'active'"
+              @click="selectSeason(item.id)"
+            >
+              设为当前
+            </button>
+            <button :disabled="busy || item.status === 'closed'" @click="inspect(item.id)">
+              {{ item.status === 'cleanup_failed' ? '重试清理预览' : '预览清理' }}
+            </button>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p v-else>暂无赛季，请先创建。</p>
+  </section>
+  <section v-if="status?.season_status === 'available'">
+    <h2>添加赛季</h2>
     <form class="filters" @submit.prevent="create">
       <label>显示名称<input v-model="form.display_name" required maxlength="128" /></label
       ><label>区服标识（未知可留空）<input v-model="form.server_key" maxlength="64" /></label
@@ -99,60 +161,40 @@ function close() {
       ><button :disabled="busy">创建赛季</button>
     </form>
   </section>
-  <section v-if="status?.season">
-    <h2>结束赛季与清理</h2>
+  <section v-if="preview">
+    <h2>结束赛季与清理 · S{{ seasons.find((s) => s.id === preview?.season_id)?.seq ?? '?' }}</h2>
     <p>
-      将停止采集，删除当前赛季的战报及快照、队伍截图记录、来源消息、攻城、名单、诊断、采集会话和受管文件。公共资料映射保留；用户另存文件、系统备份及共享
+      将停止该赛季采集，删除其战报及快照、队伍截图记录、来源消息、攻城、名单、诊断、采集会话和受管文件。公共资料映射保留；用户另存文件、系统备份及共享
       MySQL 日志不受应用控制。
     </p>
-    <div class="actions">
-      <button :disabled="busy" @click="run(() => download('battles'))">先导出战报 Excel</button
-      ><button :disabled="busy" @click="run(() => download('sieges'))">先导出攻城 Excel</button
+    <p class="notice">以下为预览时的数量，采集继续时可能变化。结束后不可通过应用恢复。</p>
+    <table>
+      <thead>
+        <tr>
+          <th>删除范围</th>
+          <th>数量</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="(count, key) in preview.estimated_counts" :key="key">
+          <td>{{ counts[key] ?? key }}</td>
+          <td>{{ count }}</td>
+        </tr>
+      </tbody>
+    </table>
+    <form class="filters" @submit.prevent="close">
+      <label
+        >输入赛季内部 ID「{{ preview.season_id }}」确认<input
+          v-model="confirmation"
+          autocomplete="off"
+          required /></label
       ><button
-        :disabled="busy || status.season.status === 'closing' || !!statusError"
-        @click="inspect"
+        class="danger"
+        :disabled="busy || confirmation !== preview.season_id || !!statusError"
       >
-        预览删除范围 / 重试准备
-      </button>
-    </div>
-    <div v-if="preview">
-      <h3>删除预览 · 赛季 ID {{ preview.season_id }}</h3>
-      <p class="notice">以下为预览时的数量，采集继续时可能变化。结束后不可通过应用恢复。</p>
-      <table>
-        <thead>
-          <tr>
-            <th>删除范围</th>
-            <th>数量</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(count, key) in preview.estimated_counts" :key="key">
-            <td>{{ counts[key] ?? key }}</td>
-            <td>{{ count }}</td>
-          </tr>
-        </tbody>
-      </table>
-      <form class="filters" @submit.prevent="close">
-        <label
-          >输入赛季内部 ID「{{ preview.season_id }}」确认<input
-            v-model="confirmation"
-            autocomplete="off"
-            required /></label
-        ><button
-          class="danger"
-          :disabled="
-            busy ||
-            confirmation !== preview.season_id ||
-            status.season.status === 'closing' ||
-            !!statusError
-          "
-        >
-          {{
-            status.season.status === 'cleanup_failed' ? '确认重试清理' : '确认结束并删除'
-          }}</button
-        ><button type="button" @click="preview = null">取消</button>
-      </form>
-    </div>
+        确认结束并删除</button
+      ><button type="button" @click="preview = null">取消</button>
+    </form>
   </section>
   <p v-if="error" class="error" role="alert">{{ error }}</p>
   <p v-if="message" class="success" role="status">{{ message }}</p>

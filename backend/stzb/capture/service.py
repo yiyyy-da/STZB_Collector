@@ -197,8 +197,12 @@ class Capture:
             ]
             with self.db.transaction(serialized=True) as session:
                 season = require(session, t.season, data.season_id)
-                if season["status"] != "active":
-                    raise AppError("season_state_conflict", "赛季当前不允许采集", status_code=409)
+                if season["status"] != "active" or not season["is_current"]:
+                    raise AppError(
+                        "season_state_conflict",
+                        "仅当前选中的进行中赛季允许采集，请先在赛季管理中切换",
+                        status_code=409,
+                    )
                 if session.scalar(
                     select(t.capture_session.c.id)
                     .where(t.capture_session.c.status.in_(["starting", "running"]))

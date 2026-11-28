@@ -458,9 +458,7 @@ def test_defend_roster_keeps_camp_first_order_without_confirming() -> None:
     assert [hero.position_no for hero in result.sides["attack"]] == [1, 2, 3]
     assert [hero.position_no for hero in result.sides["defend"]] == [1, 2, 3]
     assert all(hero.position_status == "unknown" for hero in result.sides["defend"])
-    assert (
-        result.sides["defend"][0].raw_fields["position_mapping_version"] == "roster-camp-first-1"
-    )
+    assert result.sides["defend"][0].raw_fields["position_mapping_version"] == "roster-camp-first-1"
     # 守方战法组按全局槽位镜像：组4属于末位（前锋），组6属于首位（大营）。
     assert result.sides["defend"][2].skills[0].slot_status == "configured"
     assert result.sides["defend"][0].skills[0].slot_status == "configured"

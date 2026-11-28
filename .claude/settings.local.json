@@ -93,7 +93,36 @@
       "Bash(curl -s -o /dev/null -w \"%{http_code}\" http://127.0.0.1:4173/)",
       "Bash(npx vite *)",
       "Bash(curl -s http://127.0.0.1:5199/src/pages/References.vue)",
-      "Bash(npx eslint *)"
-    ]
+      "Bash(npx eslint *)",
+      "Bash(tasklist)",
+      "Bash(powershell -Command \"Get-Process mysqld | Select-Object Id,Path | Format-List\")",
+      "Bash(sc qc *)",
+      "Bash(grep -v \"^$\")",
+      "Bash(powershell -Command \"Get-CimInstance Win32_Process -Filter \\\\\"Name='mysqld.exe'\\\\\" | Select-Object ProcessId,ExecutablePath | Format-List\")",
+      "Bash(powershell -Command '$size = \\(Get-ChildItem \"C:\\\\ProgramData\\\\MySQL\\\\MySQL Server 8.0\\\\Data\" -Recurse -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum\\).Sum; \"{0:N2} GB\" -f \\($size / 1GB\\)')",
+      "Bash(powershell -Command '\"{0:N2} GB\" -f \\(\\(Get-ChildItem \"C:\\\\Program Files\\\\MySQL\" -Recurse -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum\\).Sum / 1GB\\)')",
+      "Bash(python -c \"import ast; ast.parse\\(open\\('stzb/domain/catalog.py', encoding='utf-8'\\).read\\(\\)\\)\")",
+      "Bash(python -m compileall -q stzb/domain/catalog.py)",
+      "Bash(python -m compileall -q tests/test_mysql_api.py stzb/domain/catalog.py)",
+      "Bash(python -c \"import sqlalchemy; print\\(sqlalchemy.__version__\\)\")",
+      "Bash(python -m compileall -q stzb/domain/catalog.py tests/test_mysql_api.py)",
+      "Bash(python -m compileall -q tests/test_mysql_api.py)",
+      "Bash(python -m compileall -q backend/stzb/domain/catalog.py tests/test_mysql_api.py)",
+      "Bash(\"/c/Program Files/MySQL/MySQL Server 8.0/bin/mysqld\" --version)",
+      "Bash(python scripts/test_mysql.py --mysqld \"C:/Program Files/MySQL/MySQL Server 8.0/bin/mysqld.exe\" tests/test_mysql_api.py -k player_teams)",
+      "Bash(python scripts/test_mysql.py --mysqld \"C:/Program Files/MySQL/MySQL Server 8.0/bin/mysqld.exe\" -- tests/test_mysql_api.py -k player_teams)",
+      "Skill(update-config)",
+      "Skill(update-config:*)",
+      "Bash(python scripts/test_mysql.py --mysqld \"C:/Program Files/MySQL/MySQL Server 8.0/bin/mysqld.exe\" -- tests/test_mysql_api.py -k player_teams_merges -s)",
+      "Bash(python -c \"import json; d=json.load\\(open\\('.claude/settings.local.json', encoding='utf-8'\\)\\); print\\('defaultMode:', d['permissions']['defaultMode']\\); print\\('allow rules:', len\\(d['permissions']['allow']\\)\\)\")",
+      "Bash(python -c \"import json; d=json.load\\(open\\('.claude/settings.local.json', encoding='utf-8'\\)\\); print\\(json.dumps\\({k:v for k,v in d.items\\(\\) if k!='permissions'}\\)\\); print\\('defaultMode:', d.get\\('permissions',{}\\).get\\('defaultMode','<absent>'\\)\\)\")",
+      "Bash(python -c \"import stzb, stzb.domain.catalog as c; print\\(stzb.__file__\\); print\\(c.__file__\\); import inspect; src=inspect.getsource\\(c.CatalogService.player_teams\\); print\\('HAS_EXISTS_FILTER:', 'exists\\(' in src, 'HAS_LINEUP_FILTER:', '_is_full_lineup' in src\\)\")",
+      "Bash(python -)",
+      "Bash(python scripts/test_mysql.py --mysqld \"C:/Program Files/MySQL/MySQL Server 8.0/bin/mysqld.exe\")",
+      "Bash(python -m pytest -m \"not mysql\" -q)",
+      "Bash(python -m mypy backend/stzb/domain/catalog.py tests/test_mysql_api.py)",
+      "Bash(python -m mypy)"
+    ],
+    "defaultMode": "bypassPermissions"
   }
 }

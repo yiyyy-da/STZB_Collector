@@ -21,6 +21,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/seasons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Seasons */
+        get: operations["list_seasons_api_seasons_get"];
+        put?: never;
+        /** Create Season */
+        post: operations["create_season_api_seasons_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/seasons/current": {
         parameters: {
             query?: never;
@@ -38,7 +56,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/seasons": {
+    "/api/seasons/{season_id}/select": {
         parameters: {
             query?: never;
             header?: never;
@@ -47,8 +65,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create Season */
-        post: operations["create_season_api_seasons_post"];
+        /** Select Season */
+        post: operations["select_season_api_seasons__season_id__select_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -201,6 +219,23 @@ export interface paths {
         };
         /** Player Teams */
         get: operations["player_teams_api_player_teams_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player-teams/alliances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Player Team Alliances */
+        get: operations["player_team_alliances_api_player_teams_alliances_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -603,6 +638,7 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            season: components["schemas"]["SeasonView"] | null;
             /** Sides */
             sides: components["schemas"]["SideView"][];
             /** Sources */
@@ -709,6 +745,8 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Season Seq */
+            season_seq: number;
             attack_summary: components["schemas"]["SideSummary"];
             defend_summary: components["schemas"]["SideSummary"];
         };
@@ -1229,6 +1267,26 @@ export interface components {
              */
             participation_status: "observed" | "partial" | "conflict";
         };
+        /** PlayerTeamAllianceItem */
+        PlayerTeamAllianceItem: {
+            /** Alliance Name */
+            alliance_name: string;
+            /** Team Count */
+            team_count: number;
+            /** Player Count */
+            player_count: number;
+        };
+        /** PlayerTeamAlliances */
+        PlayerTeamAlliances: {
+            /** Items */
+            items: components["schemas"]["PlayerTeamAllianceItem"][];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            season: components["schemas"]["SeasonView"] | null;
+        };
         /** PlayerTeamHeroView */
         PlayerTeamHeroView: {
             /** Position No */
@@ -1258,6 +1316,8 @@ export interface components {
             observed_at: string;
             /** Player Name */
             player_name: string | null;
+            /** Alliance Name */
+            alliance_name?: string | null;
             /** Team Name */
             team_name: string | null;
             /** Side Code */
@@ -1556,6 +1616,11 @@ export interface components {
                 [key: string]: components["schemas"]["JsonValue"];
             };
         };
+        /** SeasonList */
+        SeasonList: {
+            /** Items */
+            items: components["schemas"]["SeasonView"][];
+        };
         /** SeasonView */
         SeasonView: {
             /** Id */
@@ -1571,6 +1636,10 @@ export interface components {
              * @enum {string}
              */
             status: "active" | "closing" | "closed" | "cleanup_failed";
+            /** Seq */
+            seq: number;
+            /** Is Current */
+            is_current: boolean;
             /** Started At */
             started_at: string | null;
             /** Closed At */
@@ -1994,6 +2063,158 @@ export interface operations {
             };
         };
     };
+    list_seasons_api_seasons_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeasonList"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_season_api_seasons_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeasonCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeasonView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     current_season_api_seasons_current_get: {
         parameters: {
             query?: never;
@@ -2068,21 +2289,19 @@ export interface operations {
             };
         };
     };
-    create_season_api_seasons_post: {
+    select_season_api_seasons__season_id__select_post: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                season_id: string;
+            };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SeasonCreate"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
-            201: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2862,10 +3081,11 @@ export interface operations {
     };
     player_teams_api_player_teams_get: {
         parameters: {
-            query: {
+            query?: {
                 page?: number;
                 page_size?: number;
-                player_name: string;
+                player_name?: string | null;
+                alliance_name?: string | null;
             };
             header?: never;
             path?: never;
@@ -2880,6 +3100,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_PlayerTeamItem_"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    player_team_alliances_api_player_teams_alliances_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayerTeamAlliances"];
                 };
             };
             /** @description Bad Request */
@@ -3648,7 +3942,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                kind: "battles" | "sieges" | "attendance" | "rankings";
+                kind: "battles" | "sieges" | "attendance" | "rankings" | "player_teams";
             };
             cookie?: never;
         };

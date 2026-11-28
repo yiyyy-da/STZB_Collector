@@ -29,7 +29,9 @@ function skills(hero: Schema['BattleHeroSummary']) {
             hero.screenshot_configuration?.[`skill_${slot}`] ??
             (skill?.skill_ref
               ? `ID ${skill.skill_ref}`
-              : skill?.slot_status === 'unknown' ? '无' : '未采集')),
+              : skill?.slot_status === 'unknown'
+                ? '无'
+                : '未采集')),
       level: skill?.skill_level,
       unverified:
         skill?.slot_status === 'unknown' &&

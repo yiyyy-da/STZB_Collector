@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS `season` (
   `season_key` VARCHAR(64) NULL,
   `display_name` VARCHAR(128) NOT NULL,
   `status` VARCHAR(24) NOT NULL DEFAULT 'active',
+  `seq` INT UNSIGNED NOT NULL,
+  `is_current` TINYINT(1) NOT NULL DEFAULT 0,
   `started_at` DATETIME(6) NULL,
   `closed_at` DATETIME(6) NULL,
   `cleanup_completed_at` DATETIME(6) NULL,

@@ -9,6 +9,8 @@ const season: Schema['SeasonView'] = {
   server_key: null,
   season_key: null,
   status: 'active',
+  seq: 1,
+  is_current: true,
   started_at: null,
   closed_at: null,
   cleanup_completed_at: null,
@@ -40,6 +42,7 @@ const status: Status = {
 const battle: Schema['BattleSummary'] = {
   id: '9007199254740995',
   season_id: season.id,
+  season_seq: 1,
   identity_scope_key: 'synthetic-session',
   battle_key: '003104194',
   identity_status: 'unknown',
@@ -96,6 +99,7 @@ test('合成界面：筛选分页、导出和字符串 ID 详情', async ({ page
     route.fulfill({
       json: {
         ...battle,
+        season,
         sides: [
           {
             id: '1',
@@ -436,6 +440,7 @@ test('合成界面：选择 MuMu 候选连接生成采集过滤，离线时不�
 test('合成界面：清理必须预览、输入字符串 ID 后才可提交', async ({ page }) => {
   await mockStatus(page)
   let closes = 0
+  await page.route('**/api/seasons', (route) => route.fulfill({ json: { items: [season] } }))
   await page.route(`**/api/seasons/${season.id}/cleanup-preview`, (route) =>
     route.fulfill({
       json: {
@@ -462,7 +467,7 @@ test('合成界面：清理必须预览、输入字符串 ID 后才可提交', a
     })
   })
   await page.goto('/#/seasons')
-  await page.getByRole('button', { name: '预览删除范围 / 重试准备' }).click()
+  await page.getByRole('button', { name: '预览清理', exact: true }).click()
   await expect(page.getByRole('cell', { name: '17', exact: true })).toBeVisible()
   const confirm = page.getByRole('button', { name: '确认结束并删除' })
   await expect(confirm).toBeDisabled()
@@ -513,13 +518,14 @@ test('合成界面：资料新增与编辑保持原始 ID', async ({ page }) => 
   expect(items[0]?.external_id).toBe('00123')
 })
 
-test('合成界面：玩家队伍查询合并战报快照与截图录入', async ({ page }) => {
+test('合成界面：玩家队伍按玩家或同盟查询、导出', async ({ page }) => {
   await mockStatus(page)
   const items: Schema['PlayerTeamItem'][] = [
     {
       source: 'battle',
       observed_at: now,
       player_name: '合成玩家',
+      alliance_name: '合成同盟',
       team_name: null,
       side_code: 'attack',
       battle_id: battle.id,
@@ -587,23 +593,51 @@ test('合成界面：玩家队伍查询合并战报快照与截图录入', async
       json: { ...pageOf(items, 21), page: Number(url.searchParams.get('page') ?? 1) },
     })
   })
+  await page.route('**/api/player-teams/alliances', async (route) =>
+    route.fulfill({
+      json: {
+        items: [{ alliance_name: '合成同盟', team_count: 21, player_count: 5 }],
+        updated_at: now,
+        season,
+      } satisfies Schema['PlayerTeamAlliances'],
+    }),
+  )
+  let exportQuery = ''
+  await page.route('**/api/exports/player_teams?*', async (route) => {
+    exportQuery = route.request().url()
+    await route.fulfill({
+      body: 'synthetic download fixture',
+      contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    })
+  })
   await page.goto('/#/player-teams')
   await expect(page.getByRole('button', { name: '查询', exact: true })).toBeDisabled()
+  await expect(
+    page.getByRole('option', { name: '合成同盟（5 名玩家 / 21 支队伍）' }),
+  ).toBeAttached()
   await page.getByLabel('玩家名称').fill('合成玩家')
   await page.getByRole('button', { name: '查询', exact: true }).click()
   await expect.poll(() => queries.at(-1)?.searchParams.get('player_name')).toBe('合成玩家')
   await expect(page.getByRole('heading', { name: '查询结果' })).toBeVisible()
-  await expect(page.getByText('共 21 条队伍记录', { exact: false })).toBeVisible()
-  await expect(page.getByText('战报快照', { exact: true })).toBeVisible()
+  await expect(page.getByText('共 21 支队伍', { exact: false })).toBeVisible()
+  await expect(page.getByText('战报采集', { exact: true })).toBeVisible()
   await expect(page.getByText('攻方', { exact: true })).toBeVisible()
-  await expect(page.getByText('展示位置 1 · 合成武将', { exact: true })).toBeVisible()
-  await expect(page.getByText('展示位置未知 · ID 00888888', { exact: true })).toBeVisible()
-  await expect(page.getByText('中军 · 截图武将', { exact: true })).toBeVisible()
+  await expect(page.getByText('合成同盟', { exact: true })).toBeVisible()
+  await expect(page.getByText('ID 00888888', { exact: true })).toBeVisible()
+  await expect(page.getByText('截图武将', { exact: true })).toBeVisible()
   await expect(page.getByText('合成队伍', { exact: true })).toBeVisible()
   await expect(page.getByText('0级', { exact: false })).toHaveCount(2)
   await expect(page.getByText('战法未记录', { exact: false })).toHaveCount(1)
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出当前结果 Excel' }).click()
+  expect((await download).suggestedFilename()).toBe('stzb-player_teams.xlsx')
+  expect(new URL(exportQuery).searchParams.get('player_name')).toBe('合成玩家')
+  expect(new URL(exportQuery).searchParams.has('page')).toBe(false)
   await page.getByRole('button', { name: '下一页' }).click()
   await expect.poll(() => queries.at(-1)?.searchParams.get('page')).toBe('2')
+  await page.getByLabel('同盟').selectOption('合成同盟')
+  await page.getByRole('button', { name: '查询', exact: true }).click()
+  await expect.poll(() => queries.at(-1)?.searchParams.get('alliance_name')).toBe('合成同盟')
   await page.getByRole('link', { name: `来源战报 ${battle.battle_key}` }).click()
   await expect(page).toHaveURL(new RegExp(`/battles/${battle.id}`))
 })

@@ -40,6 +40,11 @@ router = APIRouter(
 )
 
 
+@router.get("/seasons", response_model=out.SeasonList, tags=["赛季"])
+def list_seasons(request: Request) -> Data:
+    return services(request).seasons.list()
+
+
 @router.get("/seasons/current", response_model=out.CurrentSeason, tags=["赛季"])
 def current_season(request: Request) -> Data:
     return services(request).catalog.current()
@@ -48,6 +53,11 @@ def current_season(request: Request) -> Data:
 @router.post("/seasons", response_model=out.SeasonView, status_code=201, tags=["赛季"])
 def create_season(data: SeasonCreate, request: Request) -> Data:
     return services(request).seasons.create(data)
+
+
+@router.post("/seasons/{season_id}/select", response_model=out.SeasonView, tags=["赛季"])
+def select_season(season_id: InternalId, request: Request) -> Data:
+    return services(request).seasons.select(season_id)
 
 
 @router.post(
@@ -110,6 +120,11 @@ def battle_sources(battle_id: InternalId, request: Request) -> Data:
 @router.get("/player-teams", response_model=out.Page[out.PlayerTeamItem], tags=["玩家队伍"])
 def player_teams(request: Request, query: Annotated[PlayerTeamQuery, Query()]) -> Data:
     return services(request).catalog.player_teams(query)
+
+
+@router.get("/player-teams/alliances", response_model=out.PlayerTeamAlliances, tags=["玩家队伍"])
+def player_team_alliances(request: Request) -> Data:
+    return services(request).catalog.player_team_alliances()
 
 
 @router.get("/sieges", response_model=out.SiegePage, tags=["攻城"])
