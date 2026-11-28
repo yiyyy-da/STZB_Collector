@@ -1,0 +1,31 @@
+# 本机配置与运行数据
+.env
+.env.*
+!.env.example
+.local/
+*.pcap
+*.pcapng
+*.dump
+*.sql.gz
+*.xlsx
+
+# Python 与质量工具
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# 构建与编辑器
+build/
+dist/
+node_modules/
+web/playwright-report/
+web/test-results/
+.idea/
+.vscode/
