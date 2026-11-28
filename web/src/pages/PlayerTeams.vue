@@ -7,7 +7,6 @@ import { useRequest } from '../useRequest'
 
 type Page = Schema['Page_PlayerTeamItem_']
 type Item = Schema['PlayerTeamItem']
-const positions = ['大营', '中军', '前锋']
 const name = ref('')
 const applied = shallowRef<{ name: string; page: number } | null>(null)
 const { data, loading, error, reload } = useRequest(async () => {
@@ -31,12 +30,8 @@ const sourceLabels: Record<Item['source'], string> = {
   team_observation: '截图录入',
 }
 const sideLabels = { attack: '攻方', defend: '守方' }
-function heroTitle(item: Item, hero: Item['heroes'][number]) {
-  const name = hero.hero_name ?? (hero.hero_ref ? `ID ${hero.hero_ref}` : '未知')
-  if (item.source === 'team_observation') return `${positions[hero.position_no - 1]} · ${name}`
-  return hero.position_status === 'confirmed'
-    ? `展示位置 ${hero.position_no} · ${name}`
-    : `展示位置未知 · ${name}`
+function heroTitle(hero: Item['heroes'][number]) {
+  return hero.hero_name ?? (hero.hero_ref ? `ID ${hero.hero_ref}` : '未知')
 }
 function skillTitle(skill: Item['heroes'][number]['skills'][number]) {
   if (skill.slot_status === 'confirmed_empty') return '已确认空槽'
@@ -84,7 +79,7 @@ function skillTitle(skill: Item['heroes'][number]['skills'][number]) {
           <p v-if="!item.heroes.length" class="muted">未采集到队伍配置</p>
           <ul class="heroes">
             <li v-for="(hero, heroIndex) in item.heroes" :key="heroIndex">
-              <strong>{{ heroTitle(item, hero) }}</strong>
+              <strong>{{ heroTitle(hero) }}</strong>
               <ul v-if="hero.skills.length" class="skills">
                 <li v-for="(skill, skillIndex) in hero.skills" :key="skillIndex">
                   <span class="slot">{{ skill.slot_no }}</span> {{ skillTitle(skill) }}

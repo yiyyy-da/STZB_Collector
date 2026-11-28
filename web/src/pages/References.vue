@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { get, send, label, time, type Schema, type Query } from '../api'
 import { useRequest, useAction } from '../useRequest'
 import RequestState from '../components/RequestState.vue'
@@ -50,6 +50,17 @@ function search() {
   page.value = 1
   void reload()
 }
+// 常规编号段：武将以 1 开头（100xxx/130xxx/140xxx），战法以 2/3 开头（200xxx/3xxxxx）。
+const typeMismatch = computed(() => {
+  if (editing.value) return ''
+  const id = form.external_id.trim()
+  if (!/^\d+$/.test(id)) return ''
+  if (form.reference_type === 'hero' && /^[23]/.test(id))
+    return '该 ID 以 2/3 开头，通常是战法编号；若这是战法，请把类型改为「战法」。'
+  if (form.reference_type === 'skill' && id.startsWith('1'))
+    return '该 ID 以 1 开头，通常是武将编号；若这是武将，请把类型改为「武将」。'
+  return ''
+})
 function turn(value: number) {
   page.value = value
   void reload()
@@ -276,6 +287,7 @@ function runImport() {
         </div>
       </fieldset>
     </form>
+    <p v-if="typeMismatch" class="error" role="alert">{{ typeMismatch }}</p>
     <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
     <p v-if="message" class="success" role="status">{{ message }}</p>
   </section>

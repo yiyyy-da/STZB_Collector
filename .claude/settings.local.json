@@ -74,7 +74,26 @@
       "Bash(echo \"EXIT=$?\")",
       "Bash(ls backend/migrations/versions/)",
       "Bash(find . -maxdepth 3 -name \"0004*.py\" -not -path \"./.venv/*\")",
-      "Bash(npx playwright *)"
+      "Bash(npx playwright *)",
+      "Bash(mysql -uroot -p123456 stzb_battle -e \"SELECT id, reference_type, external_id, display_name, status, updated_at FROM reference_data WHERE external_id = 200265;\")",
+      "Bash(mysql -uroot -p123456 --default-character-set=utf8mb4 stzb_battle -e \"SELECT id, reference_type, external_id, display_name, status, source, updated_at FROM reference_data WHERE external_id IN \\(200265\\) \\\\G\")",
+      "Bash(mysql -uroot -p123456 --default-character-set=utf8mb4 stzb_battle -e \"SELECT id, reference_type, external_id, display_name, status FROM reference_data WHERE external_id BETWEEN 200260 AND 200270 ORDER BY external_id, reference_type;\")",
+      "Bash(curl -s \"https://stzb.res.netease.com/pc/gw/20230821163204/json/skill_extra.json\" -o /tmp/skill_extra.json)",
+      "Bash(mysql -uroot -p123456 stzb_battle -e \"SHOW COLUMNS FROM reference_data;\")",
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\" http://127.0.0.1:8000/api/health)",
+      "Bash(curl -s -X PATCH \"http://127.0.0.1:8000/api/references/1175\" -H \"Content-Type: application/json\" -d '{\"reference_type\": \"skill\"}')",
+      "Bash(curl -s -X PATCH \"http://127.0.0.1:8000/api/references/1175\" -H \"Content-Type: application/json\" -d '{\"status\": \"deprecated\"}')",
+      "Bash(curl -s -X POST \"http://127.0.0.1:8000/api/references\" -H \"Content-Type: application/json\" -d '{\"reference_type\": \"skill\", \"external_id\": \"200265\", \"display_name\": \"雅虑适时\", \"source\": \"手动录入\", \"status\": \"active\"}')",
+      "Bash(mysql -uroot -p123456 stzb_battle -e \"SHOW INDEX FROM reference_data;\")",
+      "Bash(iconv -f gbk -t utf-8)",
+      "Bash(python -X utf8 -c ' *)",
+      "Bash(rm -f .tmp_pt_check.txt .tmp_ref_check.txt .tmp_skill_extra.json)",
+      "Bash(mysql -uroot -p123456 --default-character-set=utf8mb4 stzb_battle -e \"SELECT reference_type, external_id, display_name FROM reference_data WHERE reference_type='skill' AND external_id='200265' AND status='active';\")",
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\" http://127.0.0.1:5173/)",
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\" http://127.0.0.1:4173/)",
+      "Bash(npx vite *)",
+      "Bash(curl -s http://127.0.0.1:5199/src/pages/References.vue)",
+      "Bash(npx eslint *)"
     ]
   }
 }
