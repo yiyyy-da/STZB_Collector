@@ -134,6 +134,9 @@ class ScreenshotConfiguration(BattleHeroFields):
     sources: list[ConfigurationSource]
 
 
+TroopTypeSource = Literal["screenshot", "battle", "dictionary"]
+
+
 class BattleHeroSummary(BaseModel):
     id: str
     hero_ref: str
@@ -141,6 +144,10 @@ class BattleHeroSummary(BaseModel):
     hero_level: int | None
     position_no: int
     position_status: Literal["confirmed", "unknown"]
+    troop_code: str | None = None
+    redness: int | None = None
+    troop_type: str | None = None
+    troop_type_source: TroopTypeSource | None = None
     screenshot_configuration: ScreenshotConfiguration | None = None
     skills: list[SkillView]
 
@@ -167,6 +174,10 @@ class HeroView(BaseModel):
     hero_name: str | None
     hero_level: int | None
     position_status: Literal["confirmed", "unknown"]
+    troop_code: str | None = None
+    redness: int | None = None
+    troop_type: str | None = None
+    troop_type_source: TroopTypeSource | None = None
     screenshot_configuration: ScreenshotConfiguration | None = None
     skills: list[SkillView]
     stats: list[StatView]
@@ -209,6 +220,10 @@ class PlayerTeamHeroView(BaseModel):
     hero_ref: str | None
     hero_name: str | None
     hero_level: int | None
+    troop_code: str | None = None
+    redness: int | None = None
+    troop_type: str | None = None
+    troop_type_source: TroopTypeSource | None = None
     skills: list[PlayerTeamSkillView]
 
 

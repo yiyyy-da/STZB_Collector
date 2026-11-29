@@ -342,6 +342,8 @@ def test_battle_parser_extracts_verified_side_identity() -> None:
             "defend_union_name": "联盟贰",
             "npc": 1,
             "is_ai": 0,
+            "attack_hero_type": "0,2,2,2,",
+            "defend_hero_type": "32,23,22,0,",
             "attack_all_hero_info": (
                 "100794,36,8448,8448,0;100771,36,8420,8131,0;100474,36,8708,8242,18;"
             ),
@@ -359,6 +361,20 @@ def test_battle_parser_extracts_verified_side_identity() -> None:
     assert defend.alliance_name == "联盟贰"
     assert result.raw_fields["npc"] == 1
     assert result.raw_fields["is_ai"] == 0
+    # *_hero_type 已解码为出战兵种编码（2026-11-29 抓包+用户核对）：原串仍留存备核对。
+    assert result.raw_fields["attack_hero_type"] == "0,2,2,2,"
+    assert result.raw_fields["defend_hero_type"] == "32,23,22,0,"
+    # 攻方串 = [冗位, 大营, 中军, 前锋]；守方串镜像 = [前锋, 中军, 大营, 冗位]。
+    assert [(h.hero_ref, h.troop_code) for h in result.sides["attack"]] == [
+        ("100794", "2"),
+        ("100771", "2"),
+        ("100474", "2"),
+    ]
+    assert [(h.hero_ref, h.troop_code) for h in result.sides["defend"]] == [
+        ("102010", "22"),
+        ("100148", "23"),
+        ("102007", "32"),
+    ]
     # 字符串形式的 npc / 布尔 is_ai 不进入白名单。
     excluded = parse_battle_message(
         {
@@ -370,6 +386,79 @@ def test_battle_parser_extracts_verified_side_identity() -> None:
         }
     )
     assert "npc" not in excluded.raw_fields and "is_ai" not in excluded.raw_fields
+    # 非字符串或超长 hero_type 原串不留存，也不给武将挂码并告警。
+    invalid = parse_battle_message(
+        {
+            "battle_id": "1",
+            "attack_hero_type": ["0", "2"],
+            "defend_hero_type": "9" * 129,
+            "attack_all_hero_info": "100794,36;",
+        }
+    )
+    assert "attack_hero_type" not in invalid.raw_fields
+    assert "defend_hero_type" not in invalid.raw_fields
+    assert "attack_hero_type_invalid" in invalid.warnings
+    assert "defend_hero_type_invalid" in invalid.warnings
+    assert all(hero.troop_code is None for hero in invalid.sides["attack"])
+    # 形状不符的字符串（值个数不对、带非数字）同样告警且不挂码。
+    malformed = parse_battle_message(
+        {
+            "battle_id": "2",
+            "attack_hero_type": "0,2,2,",
+            "defend_hero_type": "1,x,3,0,",
+            "attack_all_hero_info": "100794,36;",
+            "defend_all_hero_info": "102010,28;",
+        }
+    )
+    assert "attack_hero_type_invalid" in malformed.warnings
+    assert "defend_hero_type_invalid" in malformed.warnings
+    assert all(hero.troop_code is None for hero in malformed.sides["attack"])
+
+
+def test_battle_parser_extracts_redness_from_advance_groups() -> None:
+    # *_advance 与 *_hero_type 同布局（攻方 [冗位,大营,中军,前锋]、守方镜像），
+    # 每组首值 = 进阶次数（2026-11-29 抓包 139 侧样本核对，已知样本张春华 5 红吻合）。
+    result = parse_battle_message(
+        {
+            "battle_id": "1",
+            "attack_all_hero_info": "130498,42,9200,0,0;100027,42,9200,0,0;100704,42,9200,0,0;",
+            "defend_all_hero_info": "100683,41,8200,0,0;100029,41,9200,0,0;100030,41,8200,0,0;",
+            "attack_advance": "0,0,0,0,0,0;1,1,1,0,0,0;2,1,1,0,0,0;3,1,1,0,0,0;",
+            "defend_advance": "0,0,0,0,0,0;2,1,1,0,0,0;5,1,1,0,0,0;0,0,0,0,0,0;",
+        }
+    )
+    assert result.status == "parsed"
+    assert [(h.hero_ref, h.redness) for h in result.sides["attack"]] == [
+        ("130498", 1),
+        ("100027", 2),
+        ("100704", 3),
+    ]
+    assert [(h.hero_ref, h.redness) for h in result.sides["defend"]] == [
+        ("100683", 5),
+        ("100029", 2),
+        ("100030", 0),
+    ]
+    # 原串留存备核对与迁移回填。
+    assert result.raw_fields["attack_advance"] == "0,0,0,0,0,0;1,1,1,0,0,0;2,1,1,0,0,0;3,1,1,0,0,0;"
+    assert result.raw_fields["defend_advance"] == "0,0,0,0,0,0;2,1,1,0,0,0;5,1,1,0,0,0;0,0,0,0,0,0;"
+    # 非 4 组、首值越界（>5）或非数字的形状告警且不挂值。
+    invalid = parse_battle_message(
+        {
+            "battle_id": "2",
+            "attack_all_hero_info": "130498,42;",
+            "defend_all_hero_info": "100683,41;",
+            "attack_advance": "0,0,0,0,0,0;1,1,1,0,0,0;",
+            "defend_advance": "0,0,0,0,0,0;6,1,1,0,0,0;x,1,1,0,0,0;0,0,0,0,0,0;",
+        }
+    )
+    assert "attack_advance_invalid" in invalid.warnings
+    assert "defend_advance_invalid" in invalid.warnings
+    assert all(hero.redness is None for hero in invalid.sides["attack"])
+    assert all(hero.redness is None for hero in invalid.sides["defend"])
+    # 字段缺省（旧战报）不告警、红度为空。
+    absent = parse_battle_message({"battle_id": "3", "attack_all_hero_info": "130498,42;"})
+    assert "attack_advance_invalid" not in absent.warnings
+    assert absent.sides["attack"][0].redness is None
 
 
 def test_battle_parser_accepts_numeric_unionid_and_empty_npc_identity() -> None:

@@ -129,6 +129,7 @@ TEAM_EXPORT_HEADERS = [
     "同盟",
     "武将名称",
     "武将等级",
+    "兵种",
     "战法槽1",
     "战法槽2",
     "战法槽3",
@@ -162,7 +163,7 @@ def team_export_rows(items: list[Data], season_seq: int | None) -> list[list[Any
         common = [season, item["player_name"], item.get("alliance_name")]
         heroes = item["heroes"]
         if not heroes:
-            blocks.append([common + [None] * 5])
+            blocks.append([common + [None] * 6])
             continue
         block = []
         for hero in heroes:
@@ -172,6 +173,7 @@ def team_export_rows(items: list[Data], season_seq: int | None) -> list[list[Any
                 + [
                     _name_or_id(hero["hero_name"], hero["hero_ref"]),
                     hero["hero_level"],
+                    hero.get("troop_type"),
                     _skill_text(skills.get(1)),
                     _skill_text(skills.get(2)),
                     _skill_text(skills.get(3)),

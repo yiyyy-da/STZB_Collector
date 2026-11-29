@@ -276,6 +276,8 @@ battle_hero = Table(
     Column("original_index", TINYINT(unsigned=True), nullable=True),
     Column("hero_ref", VARCHAR(64, collation="utf8mb4_bin"), nullable=False),
     Column("hero_level", SMALLINT(unsigned=True), nullable=True),
+    Column("troop_code", VARCHAR(8), nullable=True),
+    Column("redness", TINYINT(unsigned=True), nullable=True),
     Column("position_status", VARCHAR(16), nullable=False, server_default=text("'unknown'")),
     Column("raw_fields", JSON(), nullable=True),
     Column(

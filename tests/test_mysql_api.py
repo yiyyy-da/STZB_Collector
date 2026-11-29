@@ -327,6 +327,24 @@ async def test_player_teams_merges_battle_and_observations(api: AsyncClient, db:
             },
         )
         assert created.status_code == 201, created.text
+    # 同名重复导入仍回填 metadata（兵种），模拟字典脚本重跑。
+    imported = await api.post(
+        "/api/references/import",
+        json={
+            "items": [
+                {
+                    "reference_type": "hero",
+                    "external_id": "100794",
+                    "display_name": "参考武将",
+                    "metadata": {"troop_type": "骑", "troop_types_advanced": ["重骑兵", "铁骑兵"]},
+                }
+            ],
+            "source": "官网字典",
+            "source_version": "hero-extra-test-1",
+        },
+    )
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["skipped_duplicate"] == 1
     sync_player_teams(db, season_id, 9007199254740993, 9007199254740995, 9007199254740997)
     screenshot = {
         "image_sha256": "cd" * 32,
@@ -375,6 +393,10 @@ async def test_player_teams_merges_battle_and_observations(api: AsyncClient, db:
     assert all(len(hero["skills"]) == 3 for hero in first["heroes"])
     assert first["heroes"][0]["hero_name"] == "参考武将"
     assert first["heroes"][0]["hero_level"] == 36
+    # 出战兵种码优先于字典基础兵种（码 153=铁骑兵）。
+    assert first["heroes"][0]["troop_code"] == "153"
+    assert first["heroes"][0]["troop_type"] == "铁骑兵"
+    assert first["heroes"][0]["troop_type_source"] == "battle"
     assert first["heroes"][0]["skills"][0] == {
         "slot_no": 1,
         "skill_ref": "200269",
@@ -389,6 +411,10 @@ async def test_player_teams_merges_battle_and_observations(api: AsyncClient, db:
         "hero_ref": None,
         "hero_name": "截图武将",
         "hero_level": None,
+        "troop_code": None,
+        "troop_type": None,
+        "troop_type_source": None,
+        "redness": None,
         "skills": [
             {
                 "slot_no": 2,
@@ -608,6 +634,7 @@ async def test_player_team_alliance_filter_and_chinese_export(
         "同盟",
         "武将名称",
         "武将等级",
+        "兵种",
         "战法槽1",
         "战法槽2",
         "战法槽3",
@@ -620,7 +647,10 @@ async def test_player_team_alliance_filter_and_chinese_export(
     team_rows = rows[1:4] + rows[5:8]
     assert all(row[2] == "益州盟" for row in team_rows)
     assert {row[3] for row in team_rows} == {"参考武将", "ID 888882", "ID 888883"}
-    assert all(row[5] == "参考战法 10级" for row in team_rows)
+    # 兵种来自出战兵种码解码：seed 武将 153→铁骑兵，补位武将无兵种码。
+    assert [row[5] for row in rows[1:4]] == ["铁骑兵", None, None]
+    assert [row[5] for row in rows[5:8]] == ["铁骑兵", None, None]
+    assert all(row[6] == "参考战法 10级" for row in team_rows)
     assert not any(cell.data_type == "f" for sheet in workbook for row in sheet for cell in row)
 
     missing = await api.get("/api/exports/player_teams")
@@ -689,6 +719,9 @@ async def test_battle_configuration_links_snapshot_and_only_fills_verified_field
     assert hero["screenshot_configuration"]["position"] == "vanguard"
     assert hero["screenshot_configuration"]["treasure_name"] == "核对宝物"
     assert hero["screenshot_configuration"]["troop_type"] == "核对兵种"
+    # 截图补录优先于出战兵种码解码（seed 该武将带 troop_code=153）。
+    assert hero["troop_type"] == "核对兵种"
+    assert hero["troop_type_source"] == "screenshot"
     assert len(hero["screenshot_configuration"]["sources"]) == 1
     duplicate = await api.post(endpoint, json=payload)
     assert duplicate.json()["sides"][0]["heroes"][0] == hero
@@ -755,6 +788,7 @@ def seed_battle(db: Database, season_id: str, *, identifier: int = 9007199254740
                     original_index=2,
                     hero_ref="100794",
                     hero_level=36,
+                    troop_code="153",
                     position_status="confirmed",
                 )
             )

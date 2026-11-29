@@ -472,6 +472,8 @@ class BattleIngestor:
                     "original_index": hero.original_index,
                     "hero_ref": hero.hero_ref,
                     "hero_level": hero.hero_level,
+                    "troop_code": hero.troop_code,
+                    "redness": hero.redness,
                 }
                 if hero_row is None:
                     hero_row = _insert(

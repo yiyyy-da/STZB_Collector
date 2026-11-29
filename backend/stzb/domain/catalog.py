@@ -24,6 +24,24 @@ from stzb.storage.database import Database
 
 Data = dict[str, Any]
 
+# 出战兵种编码表（2026-11-29 定）：*_hero_type 逐槽编码，抓包 32 样本同玩家同武将零冲突；
+# 12=重步兵/22=长枪兵由用户（敕丨山虎）在游戏内核对沮授定序，172=白衣死士由用户核对
+# 司马懿定名（官网 2023 快照无该二阶兵种）。新码出现时补表；未知码回退字典基础兵种。
+TROOP_CODE_NAMES = {
+    "11": "长弓兵",
+    "12": "重步兵",
+    "13": "重骑兵",
+    "21": "弩兵",
+    "22": "长枪兵",
+    "23": "轻骑兵",
+    "31": "死士",
+    "32": "禁卫",
+    "52": "蛮兵",
+    "53": "象兵",
+    "153": "铁骑兵",
+    "172": "白衣死士",
+}
+
 
 def now() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
@@ -205,6 +223,8 @@ class Catalog:
                 if active is not None:
                     if active["display_name"] == item.display_name:
                         duplicates += 1
+                        # 同名条目仍回填 metadata（如兵种），字典补字段后重跑导入即生效。
+                        self._merge_reference_metadata(session, active, item.metadata)
                     else:
                         conflicts += 1
                         if len(conflict_samples) < 20:
@@ -229,6 +249,8 @@ class Catalog:
                             .values(status=data.status, source=data.source, updated_at=timestamp)
                         )
                         reactivated += 1
+                        refreshed = require(session, t.reference_data, same_version["id"])
+                        self._merge_reference_metadata(session, refreshed, item.metadata)
                     else:
                         conflicts += 1
                         if len(conflict_samples) < 20:
@@ -249,7 +271,7 @@ class Catalog:
                         source=data.source,
                         source_version=data.source_version,
                         status=data.status,
-                        metadata={},
+                        metadata=dict(item.metadata or {}),
                         created_at=timestamp,
                         updated_at=timestamp,
                     )
@@ -263,6 +285,22 @@ class Catalog:
             "skipped_conflict": conflicts,
             "conflicts": conflict_samples,
         }
+
+    @staticmethod
+    def _merge_reference_metadata(session: Session, row: RowMapping, metadata: Data) -> bool:
+        if not metadata:
+            return False
+        existing = dict(row["metadata"] or {})
+        changes = {key: value for key, value in metadata.items() if existing.get(key) != value}
+        if not changes:
+            return False
+        existing.update(changes)
+        session.execute(
+            t.reference_data.update()
+            .where(t.reference_data.c.id == row["id"])
+            .values(metadata=existing, updated_at=now())
+        )
+        return True
 
     @staticmethod
     def battle_statement(query: BattleQuery, season_id: int) -> Select[Any]:
@@ -374,6 +412,8 @@ class Catalog:
                 hero.c.id,
                 hero.c.hero_ref,
                 hero.c.hero_level,
+                hero.c.troop_code,
+                hero.c.redness,
                 hero.c.position_no,
                 hero.c.position_status,
                 hero.c.raw_fields,
@@ -394,11 +434,13 @@ class Catalog:
                     omit={"battle_id", "side_code", "player_name", "alliance_name", "raw_fields"},
                 )
                 hero_data["hero_name"] = record["hero_name"] or (snapshot or {}).get("hero_name")
+                hero_data["troop_type"] = (snapshot or {}).get("troop_type")
                 hero_data["screenshot_configuration"] = snapshot
                 hero_data["skills"] = []
                 heroes[record["id"]] = hero_data
                 summary["heroes"].append(hero_data)
             summary["hero_count"] = len(summary["heroes"])
+        cls._resolve_troop_types(session, heroes)
         if heroes:
             skill = t.battle_skill
             statement = (
@@ -491,6 +533,8 @@ class Catalog:
                     hero.c.battle_side_id,
                     hero.c.hero_ref,
                     hero.c.hero_level,
+                    hero.c.troop_code,
+                    hero.c.redness,
                     hero.c.position_no,
                     hero.c.position_status,
                     hero.c.raw_fields,
@@ -507,11 +551,16 @@ class Catalog:
                     "hero_ref": record["hero_ref"],
                     "hero_name": record["hero_name"] or snapshot.get("hero_name"),
                     "hero_level": record["hero_level"],
+                    # 出战兵种码随快照入库；截图补录的是该场战斗的真实兵种，优先于解码。
+                    "troop_code": record["troop_code"],
+                    "redness": record["redness"],
+                    "troop_type": snapshot.get("troop_type"),
                     "skills": [],
                 }
                 heroes[record["id"]] = hero_data
                 snapshots[record["id"]] = snapshot
                 by_side[record["battle_side_id"]].append(hero_data)
+        # 队伍库快照只存源数据（截图补录值 + 出战兵种码）；解码与字典兜底统一在查询端做。
         if heroes:
             skill = t.battle_skill
             statement = (
@@ -554,6 +603,9 @@ class Catalog:
                 if skill.get("skill_ref") and skill.get("slot_status") != "confirmed_empty":
                     grouped.setdefault("skill", set()).add(str(skill["skill_ref"]))
         names: dict[str, dict[str, str]] = {}
+        troop_types: dict[str, str] = {}
+        if "hero" in grouped:
+            troop_types = Catalog._hero_troop_types(session, grouped["hero"])
         for reference_type, refs in grouped.items():
             rows = session.execute(
                 select(t.reference_data.c.external_id, t.reference_data.c.display_name).where(
@@ -567,6 +619,24 @@ class Catalog:
             hero["hero_name"] = names.get("hero", {}).get(
                 str(hero.get("hero_ref")), hero.get("hero_name")
             )
+            # 兵种优先级：截图补录 > 出战兵种码解码 > 字典基础兵种（兜底）。
+            decoded = (
+                TROOP_CODE_NAMES.get(str(hero.get("troop_code")))
+                if hero.get("troop_code")
+                else None
+            )
+            if hero.get("troop_type") is not None:
+                hero["troop_type_source"] = "screenshot"
+            elif decoded is not None:
+                hero["troop_type"] = decoded
+                hero["troop_type_source"] = "battle"
+            else:
+                fallback = troop_types.get(str(hero.get("hero_ref")))
+                if fallback is not None:
+                    hero["troop_type"] = fallback
+                    hero["troop_type_source"] = "dictionary"
+                else:
+                    hero["troop_type_source"] = None
             for skill in hero.get("skills", []):
                 if skill.get("slot_status") != "confirmed_empty":
                     skill["skill_name"] = names.get("skill", {}).get(
@@ -650,6 +720,7 @@ class Catalog:
                                     "hero_ref": None,
                                     "hero_name": hero["name"],
                                     "hero_level": hero["level"],
+                                    "troop_type": None,
                                     "skills": [
                                         {
                                             "slot_no": skill["slot"],
@@ -776,6 +847,51 @@ class Catalog:
         )
 
     @classmethod
+    def _resolve_troop_types(cls, session: Session, heroes: dict[Any, Data]) -> None:
+        """统一兵种展示值与来源：截图补录 > 战报出战兵种码 > 字典基础兵种。"""
+        pending_refs: set[str] = set()
+        for data in heroes.values():
+            code = data.get("troop_code")
+            decoded = TROOP_CODE_NAMES.get(str(code)) if code else None
+            if data.get("troop_type") is not None:
+                data["troop_type_source"] = "screenshot"
+            elif decoded is not None:
+                data["troop_type"] = decoded
+                data["troop_type_source"] = "battle"
+            elif data.get("hero_ref"):
+                pending_refs.add(str(data["hero_ref"]))
+            else:
+                data["troop_type_source"] = None
+        dictionary = cls._hero_troop_types(session, pending_refs) if pending_refs else {}
+        for data in heroes.values():
+            if data.get("troop_type") is None:
+                fallback = dictionary.get(str(data.get("hero_ref")))
+                if fallback is not None:
+                    data["troop_type"] = fallback
+                    data["troop_type_source"] = "dictionary"
+
+    @staticmethod
+    def _hero_troop_types(session: Session, refs: set[str]) -> dict[str, str]:
+        """按官网字典 metadata.troop_type 解析基础兵种（骑/步/弓）；取最新版本。"""
+        if not refs:
+            return {}
+        rows = session.execute(
+            select(t.reference_data.c.external_id, t.reference_data.c.metadata)
+            .where(
+                t.reference_data.c.reference_type == "hero",
+                t.reference_data.c.external_id.in_(refs),
+                t.reference_data.c.status == "active",
+            )
+            .order_by(t.reference_data.c.updated_at.desc(), t.reference_data.c.id.desc())
+        ).mappings()
+        result: dict[str, str] = {}
+        for row in rows:
+            value = (row["metadata"] or {}).get("troop_type")
+            if isinstance(value, str) and value:
+                result.setdefault(str(row["external_id"]), value)
+        return result
+
+    @classmethod
     def name(cls, session: Session, reference_type: str, external_id: str | None) -> str | None:
         if external_id is None:
             return None
@@ -787,6 +903,7 @@ class Catalog:
             battle = require(session, t.battle, identifier)
             result = public(battle, omit={"raw_summary_json", "source_context_key"})
             sides = []
+            heroes_by_id: dict[int, Data] = {}
             for side in session.execute(
                 select(t.battle_side)
                 .where(t.battle_side.c.battle_id == battle["id"])
@@ -808,6 +925,8 @@ class Catalog:
                     hero_data["hero_name"] = self.name(session, "hero", hero["hero_ref"]) or (
                         screenshot or {}
                     ).get("hero_name")
+                    hero_data["troop_type"] = (screenshot or {}).get("troop_type")
+                    heroes_by_id[hero["id"]] = hero_data
                     skills = []
                     for skill in session.execute(
                         select(t.battle_skill)
@@ -834,6 +953,7 @@ class Catalog:
                     heroes.append(hero_data)
                 side_data["heroes"] = heroes
                 sides.append(side_data)
+            self._resolve_troop_types(session, heroes_by_id)
             result["sides"] = sides
             result["sources"] = [
                 {**source, "source_message_id": source["id"]}

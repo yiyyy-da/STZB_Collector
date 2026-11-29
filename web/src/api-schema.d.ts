@@ -680,6 +680,14 @@ export interface components {
              * @enum {string}
              */
             position_status: "confirmed" | "unknown";
+            /** Troop Code */
+            troop_code?: string | null;
+            /** Redness */
+            redness?: number | null;
+            /** Troop Type */
+            troop_type?: string | null;
+            /** Troop Type Source */
+            troop_type_source?: ("screenshot" | "battle" | "dictionary") | null;
             screenshot_configuration?: components["schemas"]["ScreenshotConfiguration"] | null;
             /** Skills */
             skills: components["schemas"]["SkillView"][];
@@ -975,6 +983,14 @@ export interface components {
              * @enum {string}
              */
             position_status: "confirmed" | "unknown";
+            /** Troop Code */
+            troop_code?: string | null;
+            /** Redness */
+            redness?: number | null;
+            /** Troop Type */
+            troop_type?: string | null;
+            /** Troop Type Source */
+            troop_type_source?: ("screenshot" | "battle" | "dictionary") | null;
             screenshot_configuration?: components["schemas"]["ScreenshotConfiguration"] | null;
             /** Skills */
             skills: components["schemas"]["SkillView"][];
@@ -1299,6 +1315,14 @@ export interface components {
             hero_name: string | null;
             /** Hero Level */
             hero_level: number | null;
+            /** Troop Code */
+            troop_code?: string | null;
+            /** Redness */
+            redness?: number | null;
+            /** Troop Type */
+            troop_type?: string | null;
+            /** Troop Type Source */
+            troop_type_source?: ("screenshot" | "battle" | "dictionary") | null;
             /** Skills */
             skills: components["schemas"]["PlayerTeamSkillView"][];
         };
@@ -1474,6 +1498,10 @@ export interface components {
             external_id: string;
             /** Display Name */
             display_name: string;
+            /** Metadata */
+            metadata?: {
+                [key: string]: components["schemas"]["JsonValue"];
+            };
         };
         /** ReferenceImportResult */
         ReferenceImportResult: {

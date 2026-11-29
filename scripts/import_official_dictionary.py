@@ -21,6 +21,8 @@ from stzb.storage.database import Database
 
 HERO_URL = "https://stzb.res.netease.com/pc/gw/20230821163204/json/hero_extra.json"
 SKILL_URL = "https://stzb.res.netease.com/pc/gw/20230821163204/json/skill_extra.json"
+# 官网 hero_extra.json 的 type 字段：武将基础兵种，仅接受已核对的取值。
+BASE_TROOP_TYPES = {"骑", "步", "弓"}
 
 
 def fetch(url: str) -> bytes:
@@ -29,6 +31,29 @@ def fetch(url: str) -> bytes:
         if response.status != 200:
             raise RuntimeError(f"HTTP {response.status}: {url}")
         return response.read()
+
+
+def decode(payload: bytes) -> str:
+    try:
+        return payload.decode("utf-8")
+    except UnicodeDecodeError:
+        return payload.decode("gbk")
+
+
+def hero_metadata(entry: dict[str, Any]) -> dict[str, Any]:
+    """兵种来自官网字典的 type（骑/步/弓）；type_availible 是可进阶兵种候选，供后续核对。"""
+    troop_type = str(entry.get("type") or "").strip()
+    metadata: dict[str, Any] = {}
+    if troop_type in BASE_TROOP_TYPES:
+        metadata["troop_type"] = troop_type
+    advanced = [
+        part.strip()
+        for part in str(entry.get("type_availible") or "").replace("；", "、").split("、")
+        if part.strip()
+    ]
+    if advanced:
+        metadata["troop_types_advanced"] = advanced
+    return metadata
 
 
 def build_import(
@@ -45,7 +70,12 @@ def build_import(
             skipped += 1
             continue
         items.append(
-            ReferenceImportItem(reference_type=kind, external_id=external_id, display_name=name)
+            ReferenceImportItem(
+                reference_type=kind,
+                external_id=external_id,
+                display_name=name,
+                metadata=hero_metadata(entry) if kind == "hero" else {},
+            )
         )
     items.sort(key=lambda item: item.external_id)
     if not items:
@@ -59,7 +89,7 @@ def build_import(
 def run(kind: str, url: str, catalog: Catalog) -> int:
     raw = fetch(url)
     version = sha256(raw).hexdigest()
-    payload = json.loads(raw.decode("utf-8"))
+    payload = json.loads(decode(raw))
     request, skipped = build_import(kind, url, version, payload)
     result = catalog.import_references(request)
     print(

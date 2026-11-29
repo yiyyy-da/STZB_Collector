@@ -53,6 +53,7 @@ function skills(hero: Schema['BattleHeroSummary']) {
     <div v-for="hero in lineup" :key="hero.id" class="hero-configuration">
       <div class="hero-title">
         <strong>{{ hero.hero_name ?? `ID ${hero.hero_ref}` }}</strong>
+        <span v-if="hero.redness != null" class="redness">{{ hero.redness }}红</span>
         <span class="muted">等级 {{ show(hero.hero_level) }}</span>
         <span class="position muted">{{
           hero.screenshot_configuration?.position
@@ -73,7 +74,10 @@ function skills(hero: Schema['BattleHeroSummary']) {
         <dt>宝物</dt>
         <dd>{{ hero.screenshot_configuration?.treasure_name ?? '未采集' }}</dd>
         <dt>兵种</dt>
-        <dd>{{ hero.screenshot_configuration?.troop_type ?? '未采集' }}</dd>
+        <dd>
+          {{ hero.troop_type ?? '未采集'
+          }}<small v-if="hero.troop_type_source === 'dictionary'"> （字典基础兵种）</small>
+        </dd>
       </dl>
     </div>
   </div>
@@ -93,6 +97,11 @@ function skills(hero: Schema['BattleHeroSummary']) {
   align-items: baseline;
   flex-wrap: wrap;
   gap: 6px 12px;
+}
+.redness {
+  color: #b4232a;
+  font-size: 12px;
+  font-weight: 600;
 }
 .team-title {
   justify-content: space-between;

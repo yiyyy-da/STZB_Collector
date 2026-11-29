@@ -150,6 +150,7 @@ class ReferenceImportItem(InputModel):
     reference_type: Literal["hero", "skill", "other"]
     external_id: str = Field(min_length=1, max_length=64)
     display_name: str = Field(min_length=1, max_length=128)
+    metadata: dict[str, JsonValue] = Field(default_factory=dict)
 
 
 class ReferenceImport(InputModel):

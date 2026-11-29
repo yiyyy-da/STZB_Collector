@@ -2,7 +2,6 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
@@ -16,8 +15,8 @@ from stzb.core.diagnostics import DependencyStatus
 from stzb.core.errors import AppError
 
 
-@lru_cache(maxsize=1)
 def _migration_head() -> str | None:
+    """每次实时读取：后端运行期间新增迁移文件后，缓存的旧 head 会让 schema 检查永久失败。"""
     from alembic.script import ScriptDirectory
 
     try:

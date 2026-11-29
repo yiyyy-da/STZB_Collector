@@ -135,6 +135,8 @@ function skillTitle(skill: Item['heroes'][number]['skills'][number]) {
           <ul class="heroes">
             <li v-for="(hero, heroIndex) in item.heroes" :key="heroIndex">
               <strong>{{ heroTitle(hero) }}</strong>
+              <small v-if="hero.redness != null" class="redness">{{ hero.redness }}红</small>
+              <small v-if="hero.troop_type" class="muted">〔{{ hero.troop_type }}〕</small>
               <ul v-if="hero.skills.length" class="skills">
                 <li v-for="(skill, skillIndex) in hero.skills" :key="skillIndex">
                   <span class="slot">{{ skill.slot_no }}</span> {{ skillTitle(skill) }}
@@ -181,6 +183,10 @@ section > h2 {
   border-top: 1px solid #dce2df;
   padding: 10px 0 0;
   margin-top: 10px;
+}
+.redness {
+  color: #b4232a;
+  font-weight: 600;
 }
 .skills {
   display: flex;
