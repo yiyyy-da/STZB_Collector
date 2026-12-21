@@ -215,14 +215,9 @@ class BattleQuery(TimeQuery):
 
 
 class PlayerTeamQuery(PageQuery):
+    # 不带筛选即查询当前赛季全部同盟与全部玩家的队伍。
     player_name: ScreenName | None = None
     alliance_name: ScreenName | None = None
-
-    @model_validator(mode="after")
-    def require_filter(self) -> "PlayerTeamQuery":
-        if self.player_name is None and self.alliance_name is None:
-            raise ValueError("请提供玩家名称或选择同盟")
-        return self
 
 
 class SiegeQuery(TimeQuery):

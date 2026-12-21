@@ -30,7 +30,6 @@ function filters(): Query {
 }
 function search() {
   const query = filters()
-  if (!Object.keys(query).length) return
   appliedFilters.value = query
   applied.value = {
     name: String(query.player_name ?? ''),
@@ -70,7 +69,7 @@ function skillTitle(skill: Item['heroes'][number]['skills'][number]) {
   <section>
     <h2>按玩家或同盟查询队伍</h2>
     <p class="muted">
-      合并展示队伍库（采集战报时按玩家与阵容去重入库的主力队伍，战法变化会保留为新版本）与截图录入的队伍记录（仅当前赛季），玩家名称模糊包含匹配，只显示武将名称与战法配置。相同队伍配置只展示最近一次采集，等级变化不算新队伍。选择同盟可查看该同盟全部已录入玩家的队伍；截图录入的队伍没有同盟字段，不参与同盟筛选。
+      合并展示队伍库（采集战报时按玩家与阵容去重入库的主力队伍，战法变化会保留为新版本）与截图录入的队伍记录（仅当前赛季），玩家名称模糊包含匹配，只显示武将名称与战法配置。相同队伍配置只展示最近一次采集，等级变化不算新队伍。不填任何条件即查询全部同盟的全部队伍；选择同盟可查看该同盟全部已录入玩家的队伍；截图录入的队伍没有同盟字段，不参与同盟筛选（查询全部时会一并展示）。
     </p>
     <form class="filters" @submit.prevent="search">
       <label
@@ -87,7 +86,7 @@ function skillTitle(skill: Item['heroes'][number]['skills'][number]) {
         </select></label
       >
       <label>玩家名称<input v-model="name" maxlength="128" /></label>
-      <button :disabled="loading || (!name.trim() && !alliance)">查询</button>
+      <button :disabled="loading">查询</button>
       <button
         v-if="alliances.data.value?.items.length"
         :disabled="loading"

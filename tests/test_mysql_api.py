@@ -370,9 +370,15 @@ async def test_player_teams_merges_battle_and_observations(api: AsyncClient, db:
     )
     assert saved.status_code == 201, saved.text
 
-    missing = await api.get("/api/player-teams")
-    assert missing.status_code == 400
-    assert missing.json()["error"]["code"] == "invalid_request"
+    all_teams = await api.get("/api/player-teams")
+    assert all_teams.status_code == 200, all_teams.text
+    # 无筛选 = 当前赛季全部队伍：993 攻方 + 995 守方（补满阵容）+ 截图录入。
+    assert all_teams.json()["total"] == 3
+    assert {item["player_name"] for item in all_teams.json()["items"]} == {
+        "刘备主力一队",
+        "张_三队",
+        "刘备的截图队伍",
+    }
 
     result = (await api.get("/api/player-teams", params={"player_name": "刘备"})).json()
     assert result["total"] == 2
@@ -653,9 +659,16 @@ async def test_player_team_alliance_filter_and_chinese_export(
     assert all(row[6] == "参考战法 10级" for row in team_rows)
     assert not any(cell.data_type == "f" for sheet in workbook for row in sheet for cell in row)
 
-    missing = await api.get("/api/exports/player_teams")
-    assert missing.status_code == 400
-    assert missing.json()["error"]["code"] == "invalid_request"
+    # 不带筛选导出全部同盟：4 支队伍 × 3 武将 + 3 个空行 + 表头。
+    all_export = await api.get("/api/exports/player_teams")
+    assert all_export.status_code == 200, all_export.text
+    all_workbook = load_workbook(io.BytesIO(all_export.content))
+    all_rows = list(all_workbook["数据"].values)
+    assert len(all_rows) == 16
+    assert [row[2] for row in all_rows[1:4]] == ["益州盟"] * 3
+    assert [row[2] for row in all_rows[5:8]] == ["益州盟"] * 3
+    assert [row[2] for row in all_rows[9:12]] == ["荆州盟"] * 3
+    assert [row[2] for row in all_rows[13:16]] == ["荆州盟"] * 3
 
 
 async def test_battle_configuration_links_snapshot_and_only_fills_verified_fields(
