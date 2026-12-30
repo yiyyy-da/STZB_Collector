@@ -14,12 +14,13 @@ onUnmounted(() => stop?.())
     <a href="/docs" target="_blank" rel="noopener">API 文档 ↗</a>
   </header>
   <nav>
-    <RouterLink to="/">概览与采集</RouterLink><RouterLink to="/battles">队伍组成</RouterLink
+    <RouterLink to="/seasons">赛季管理</RouterLink><RouterLink to="/">概览与采集</RouterLink
+    ><RouterLink to="/battles">队伍组成</RouterLink
     ><RouterLink to="/teams">队伍截图</RouterLink
     ><RouterLink to="/player-teams">玩家队伍</RouterLink
+    ><RouterLink to="/lineup-stats">阵容胜率</RouterLink
     ><RouterLink to="/sieges">攻城与排行</RouterLink
-    ><RouterLink to="/references">资料映射</RouterLink
-    ><RouterLink to="/seasons">赛季管理</RouterLink>
+    ><RouterLink to="/references">资料映射</RouterLink>
   </nav>
   <div class="summary">
     <span

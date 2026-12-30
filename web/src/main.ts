@@ -9,6 +9,7 @@ import References from './pages/References.vue'
 import Seasons from './pages/Seasons.vue'
 import TeamObservations from './pages/TeamObservations.vue'
 import PlayerTeams from './pages/PlayerTeams.vue'
+import LineupStats from './pages/LineupStats.vue'
 import './style.css'
 
 const router = createRouter({
@@ -19,6 +20,7 @@ const router = createRouter({
     { path: '/battles/:id', component: BattleDetail },
     { path: '/teams', component: TeamObservations },
     { path: '/player-teams', component: PlayerTeams },
+    { path: '/lineup-stats', component: LineupStats },
     { path: '/sieges', component: Sieges },
     { path: '/references', component: References },
     { path: '/seasons', component: Seasons },

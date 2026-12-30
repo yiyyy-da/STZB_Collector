@@ -56,6 +56,43 @@ const sourceLabels: Record<Item['source'], string> = {
   team_observation: '截图录入',
 }
 const sideLabels = { attack: '攻方', defend: '守方' }
+const resultLabels = { win: '胜', loss: '负', draw: '平', unknown: '未核对' }
+type TeamBattles = Schema['PlayerTeamBattles']
+const battleDetails = shallowRef<Record<string, TeamBattles['items'] | 'loading' | 'error'>>({})
+const expandedTeams = ref<Set<string>>(new Set())
+function winRateText(stats: NonNullable<Item['battle_stats']>) {
+  if (stats.win_rate == null) return '—'
+  return `${(stats.win_rate * 100).toFixed(1)}%`
+}
+function drawRateText(stats: NonNullable<Item['battle_stats']>) {
+  if (stats.draw_rate == null) return '—'
+  return `${(stats.draw_rate * 100).toFixed(1)}%`
+}
+function battleItems(teamId: string): TeamBattles['items'] {
+  const state = battleDetails.value[teamId]
+  return Array.isArray(state) ? state : []
+}
+async function toggleBattles(item: Item) {
+  if (!item.team_id) return
+  const id = item.team_id
+  const next = new Set(expandedTeams.value)
+  if (next.has(id)) {
+    next.delete(id)
+    expandedTeams.value = next
+    return
+  }
+  if (!battleDetails.value[id]) {
+    battleDetails.value = { ...battleDetails.value, [id]: 'loading' }
+    try {
+      const res = await get<TeamBattles>(`/player-teams/${id}/battles`)
+      battleDetails.value = { ...battleDetails.value, [id]: res.items }
+    } catch {
+      battleDetails.value = { ...battleDetails.value, [id]: 'error' }
+    }
+  }
+  next.add(id)
+  expandedTeams.value = next
+}
 function heroTitle(hero: Item['heroes'][number]) {
   return hero.hero_name ?? (hero.hero_ref ? `ID ${hero.hero_ref}` : '未知')
 }
@@ -129,6 +166,56 @@ function skillTitle(skill: Item['heroes'][number]['skills'][number]) {
             <RouterLink v-if="item.battle_id" :to="`/battles/${item.battle_id}`"
               >来源战报 {{ item.battle_key }}</RouterLink
             >
+            <button v-if="item.team_id" class="link" @click="toggleBattles(item)">
+              {{ expandedTeams.has(item.team_id) ? '收起参战明细' : '参战明细' }}
+            </button>
+          </div>
+          <p v-if="item.battle_stats" class="battle-stats">
+            参战 {{ item.battle_stats.battles }} 场 ·
+            <span class="win">{{ item.battle_stats.wins }} 胜</span> ·
+            <span class="loss">{{ item.battle_stats.losses }} 负</span> ·
+            {{ item.battle_stats.draws }} 平 · 胜率
+            <strong>{{ winRateText(item.battle_stats) }}</strong> · 平局率
+            <strong>{{ drawRateText(item.battle_stats) }}</strong>
+            <small
+              v-if="
+                item.battle_stats.battles >
+                item.battle_stats.wins + item.battle_stats.losses + item.battle_stats.draws
+              "
+              class="muted"
+            >
+              （含
+              {{
+                item.battle_stats.battles -
+                item.battle_stats.wins -
+                item.battle_stats.losses -
+                item.battle_stats.draws
+              }}
+              场未核对）
+            </small>
+          </p>
+          <div v-if="item.team_id && expandedTeams.has(item.team_id)" class="battle-list">
+            <p v-if="battleDetails[item.team_id] === 'loading'" class="muted">加载中…</p>
+            <p v-else-if="battleDetails[item.team_id] === 'error'" class="muted">
+              参战明细加载失败
+            </p>
+            <p v-else-if="!battleItems(item.team_id).length" class="muted">暂无参战记录</p>
+            <ul v-else>
+              <li v-for="battle in battleItems(item.team_id)" :key="battle.battle_id">
+                <RouterLink :to="`/battles/${battle.battle_id}`">{{
+                  battle.battle_key
+                }}</RouterLink>
+                <span class="muted">{{ time(battle.occurred_at) }}</span>
+                <span>{{ sideLabels[battle.side_code] }}</span>
+                <span v-if="battle.opponent_name">vs {{ battle.opponent_name }}</span>
+                <span v-if="battle.opponent_alliance" class="muted"
+                  >〔{{ battle.opponent_alliance }}〕</span
+                >
+                <span :class="`result-${battle.team_result}`">{{
+                  resultLabels[battle.team_result]
+                }}</span>
+              </li>
+            </ul>
           </div>
           <p v-if="!item.heroes.length" class="muted">未采集到队伍配置</p>
           <ul class="heroes">
@@ -136,6 +223,9 @@ function skillTitle(skill: Item['heroes'][number]['skills'][number]) {
               <strong>{{ heroTitle(hero) }}</strong>
               <small v-if="hero.redness != null" class="redness">{{ hero.redness }}红</small>
               <small v-if="hero.troop_type" class="muted">〔{{ hero.troop_type }}〕</small>
+              <small v-if="hero.treasure_name || hero.treasure_ref" class="muted">
+                宝物 {{ hero.treasure_name ?? `ID ${hero.treasure_ref}` }}
+              </small>
               <ul v-if="hero.skills.length" class="skills">
                 <li v-for="(skill, skillIndex) in hero.skills" :key="skillIndex">
                   <span class="slot">{{ skill.slot_no }}</span> {{ skillTitle(skill) }}
@@ -204,5 +294,55 @@ section > h2 {
 .slot {
   color: #657470;
   font-size: 11px;
+}
+.battle-stats {
+  margin: 0 0 10px;
+  font-size: 13px;
+}
+.battle-stats .win {
+  color: #1c7a35;
+  font-weight: 600;
+}
+.battle-stats .loss {
+  color: #b4232a;
+  font-weight: 600;
+}
+.link {
+  background: none;
+  border: none;
+  color: #2f6f4f;
+  cursor: pointer;
+  padding: 0;
+  font: inherit;
+  text-decoration: underline;
+}
+.battle-list ul {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.battle-list li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  border-top: 1px solid #e8ece9;
+  padding: 6px 0;
+  font-size: 12px;
+}
+.result-win {
+  color: #1c7a35;
+  font-weight: 600;
+}
+.result-loss {
+  color: #b4232a;
+  font-weight: 600;
+}
+.result-draw {
+  color: #8a6d1a;
+  font-weight: 600;
+}
+.result-unknown {
+  color: #657470;
 }
 </style>

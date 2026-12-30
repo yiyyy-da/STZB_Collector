@@ -45,6 +45,7 @@ class HeroSnapshot:
     skills: tuple[SkillSnapshot, ...] = ()
     troop_code: str | None = None
     redness: int | None = None
+    treasure_ref: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,6 +334,50 @@ def _attach_redness(
         ]
 
 
+def _gear_groups(value: Any) -> list[list[str]] | None:
+    """gear_info 原串形如 "a,b,c;a,b,c;a,b,c;a,b,c;"（4 组×3 值，尾分号），其余形状未见过不解析。"""
+    if not isinstance(value, str) or len(value) > 256:
+        return None
+    groups = value.removesuffix(";").split(";")
+    if len(groups) != 4:
+        return None
+    result: list[list[str]] = []
+    for group in groups:
+        fields = group.split(",")
+        if len(fields) != 3 or not all(re.fullmatch(r"[0-9]{1,6}", field) for field in fields):
+            return None
+        result.append(fields)
+    return result
+
+
+def _attach_gear_info(
+    message: Mapping[str, Any], sides: dict[SideCode, list[HeroSnapshot]], warnings: list[str]
+) -> None:
+    """出战宝物逐槽对位（2026-12-30 抓包 8 条消息核对：同一玩家同武将跨消息零冲突，
+    NPC 侧恒全 0）：组串与 *_hero_type 同布局（攻方 [冗位, 大营, 中军, 前锋]、守方镜像）。
+    每组 3 值中首值 = 宝物 ID；后两值含义未核对不解释，原样留存备核对。
+    形状不符保留原串备核对，不给武将挂 ID。
+    注意该字段前缀是 attacker_/defender_（与 *_force 同族），不是 attack_/defend_。"""
+    for side in _SIDES:
+        prefix = "attacker" if side == "attack" else "defender"
+        groups = _gear_groups(message.get(f"{prefix}_gear_info"))
+        if groups is None:
+            if message.get(f"{prefix}_gear_info") is not None:
+                warnings.append(f"{prefix}_gear_info_invalid")
+            continue
+        updated: list[HeroSnapshot] = []
+        for hero in sides[side]:
+            group = groups[hero.original_index + 1 if side == "attack" else 2 - hero.original_index]
+            updated.append(
+                replace(
+                    hero,
+                    treasure_ref=group[0] if group[0] != "0" else None,
+                    raw_fields={**hero.raw_fields, "gear_values": group},
+                )
+            )
+        sides[side] = updated
+
+
 def _metric(value: Any, warnings: list[str], round_no: int) -> int | None:
     # 杀伤/救援二元组首项是回合标记，与所在 4bN 段编号一致（多回合回放样本核对）。
     if value == []:
@@ -459,6 +504,7 @@ def parse_battle_message(message: Mapping[str, Any]) -> BattleParseResult:
     _positions(sides)
     _attach_troop_codes(message, sides, warnings)
     _attach_redness(message, sides, warnings)
+    _attach_gear_info(message, sides, warnings)
     side_info = {
         side: identity
         for side in _SIDES
@@ -485,13 +531,24 @@ def parse_battle_message(message: Mapping[str, Any]) -> BattleParseResult:
             "fight_type",
             "npc",
             "is_ai",
+            # 单场对位战斗的进攻方视角胜负枚举（2026-12-30 实战核对：1=攻胜 0=攻败 6=平局）。
+            "result",
         )
         if type(message.get(key)) is int and abs(message[key]) <= _MAX_VALUE
     }
-    # *_hero_type / *_advance 已按已核对布局解码；原串仍留存备核对与迁移回填。
-    for key in ("attack_hero_type", "defend_hero_type", "attack_advance", "defend_advance"):
+    # *_hero_type / *_advance / *_gear_info 已按已核对布局解码；原串仍留存备核对与迁移回填。
+    for key in (
+        "attack_hero_type",
+        "defend_hero_type",
+        "attack_advance",
+        "defend_advance",
+        "attacker_gear_info",
+        "defender_gear_info",
+    ):
         value = message.get(key)
-        if isinstance(value, str) and len(value) <= (128 if key.endswith("hero_type") else 256):
+        if isinstance(value, str) and len(value) <= (
+            256 if key.endswith(("advance", "gear_info")) else 128
+        ):
             raw_fields[key] = value
     return BattleParseResult(
         status="partial"

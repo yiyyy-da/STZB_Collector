@@ -116,6 +116,8 @@ CREATE TABLE IF NOT EXISTS `battle` (
   `source_context_key` VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL,
   `identity_status` VARCHAR(16) NOT NULL DEFAULT 'unknown',
   `configuration_status` VARCHAR(24) NOT NULL DEFAULT 'configuration_only',
+  `result_raw` SMALLINT NULL,
+  `result_code` VARCHAR(16) NOT NULL DEFAULT 'unknown',
   `event_time_utc` DATETIME(6) NULL,
   `first_seen_at` DATETIME(6) NOT NULL,
   `last_seen_at` DATETIME(6) NOT NULL,
@@ -133,7 +135,9 @@ CREATE TABLE IF NOT EXISTS `battle` (
   CONSTRAINT `chk_battle_identity_status`
     CHECK (`identity_status` IN ('verified', 'unknown', 'conflict')),
   CONSTRAINT `chk_battle_configuration_status`
-    CHECK (`configuration_status` IN ('configuration_only', 'detail_only', 'complete', 'conflict'))
+    CHECK (`configuration_status` IN ('configuration_only', 'detail_only', 'complete', 'conflict')),
+  CONSTRAINT `chk_battle_result_code`
+    CHECK (`result_code` IN ('attack_win', 'defend_win', 'draw', 'unknown'))
 ) ENGINE=InnoDB
   DEFAULT CHARSET=utf8mb4
   COLLATE=utf8mb4_0900_ai_ci
@@ -188,6 +192,7 @@ CREATE TABLE IF NOT EXISTS `battle_hero` (
   `original_index` TINYINT UNSIGNED NULL,
   `hero_ref` VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `hero_level` SMALLINT UNSIGNED NULL,
+  `treasure_ref` VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL,
   `position_status` VARCHAR(16) NOT NULL DEFAULT 'unknown',
   `raw_fields` JSON NULL,
   `created_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
@@ -443,7 +448,81 @@ CREATE TABLE IF NOT EXISTS `team_observation` (
   DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
   COMMENT='用户核对的当前队伍截图观察记录';
 
+CREATE TABLE IF NOT EXISTS `player_team` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `season_id` BIGINT UNSIGNED NOT NULL,
+  `identity_key` VARCHAR(192) NOT NULL,
+  `player_ref` VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL,
+  `player_name` VARCHAR(128) NOT NULL,
+  `alliance_name` VARCHAR(128) NULL,
+  `signature_hash` BINARY(32) NOT NULL,
+  `heroes` JSON NOT NULL,
+  `battle_id` BIGINT UNSIGNED NULL,
+  `first_seen_at` DATETIME(6) NOT NULL,
+  `last_seen_at` DATETIME(6) NOT NULL,
+  `created_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  `updated_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_player_team_signature` (`season_id`, `identity_key`, `signature_hash`),
+  KEY `idx_player_team_season_seen` (`season_id`, `last_seen_at`),
+  CONSTRAINT `fk_player_team_season`
+    FOREIGN KEY (`season_id`) REFERENCES `season` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+  COMMENT='玩家主力队伍库（跨战报按队伍签名去重）';
+
+CREATE TABLE IF NOT EXISTS `battle_team_participation` (
+  `battle_id` BIGINT UNSIGNED NOT NULL,
+  `player_team_id` BIGINT UNSIGNED NOT NULL,
+  `battle_side_id` BIGINT UNSIGNED NOT NULL,
+  `created_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (`battle_id`, `player_team_id`),
+  KEY `idx_battle_participation_team` (`player_team_id`, `battle_id`),
+  CONSTRAINT `fk_battle_participation_battle`
+    FOREIGN KEY (`battle_id`) REFERENCES `battle` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_battle_participation_team`
+    FOREIGN KEY (`player_team_id`) REFERENCES `player_team` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_battle_participation_side`
+    FOREIGN KEY (`battle_side_id`) REFERENCES `battle_side` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_0900_ai_ci
+  COMMENT='队伍参战事实（战报侧满槽阵容匹配队伍库后落库）';
+
+CREATE TABLE IF NOT EXISTS `lineup_group` (
+  `signature` CHAR(16) NOT NULL,
+  `kind` VARCHAR(16) NOT NULL,
+  `heroes_json` JSON NOT NULL,
+  `skills_json` JSON NULL,
+  `first_seen_at` DATETIME(6) NOT NULL,
+  `last_seen_at` DATETIME(6) NOT NULL,
+  PRIMARY KEY (`signature`)
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_0900_ai_ci
+  COMMENT='阵容组合字典（武将组合 / 武将+战法组合版本）';
+
+CREATE TABLE IF NOT EXISTS `lineup_battle_record` (
+  `season_seq` INT UNSIGNED NOT NULL,
+  `battle_key` VARCHAR(64) NOT NULL COLLATE utf8mb4_bin,
+  `side_code` VARCHAR(16) NOT NULL,
+  `team_signature` CHAR(16) NOT NULL,
+  `version_signature` CHAR(16) NOT NULL,
+  `result_code` VARCHAR(16) NOT NULL,
+  `player_ref` VARCHAR(64) NULL COLLATE utf8mb4_bin,
+  `player_name` VARCHAR(128) NOT NULL,
+  `first_seen_at` DATETIME(6) NOT NULL,
+  `last_seen_at` DATETIME(6) NOT NULL,
+  PRIMARY KEY (`season_seq`, `battle_key`, `side_code`),
+  KEY `idx_lineup_record_team` (`team_signature`, `version_signature`),
+  KEY `idx_lineup_record_version` (`version_signature`)
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_0900_ai_ci
+  COMMENT='阵容参战事实（无 season/battle 外键，跨赛季累计）';
+
 -- 说明：
 -- 1. 赛季业务写入由应用事务控制；同一时间只有一个 active 赛季。
 -- 2. 出勤、排行和战报摘要使用业务查询实时计算，不在初始化脚本中固化为物化结果。
 -- 3. 赛季清理前先将 season.status 更新为 closing，停止采集并等待写入完成。
+-- 4. lineup_group / lineup_battle_record 故意不建 season/battle 外键，赛季数据清除后阵容胜率统计保留。

@@ -2,6 +2,7 @@
 
 from sqlalchemy import (
     BOOLEAN,
+    CHAR,
     CheckConstraint,
     Column,
     ForeignKeyConstraint,
@@ -172,6 +173,14 @@ battle = Table(
         nullable=False,
         server_default=text("'configuration_only'"),
     ),
+    # 协议 result 原始枚举（进攻方视角）；语义核对：1=攻胜 0=攻败 6=平局，其余待核对。
+    Column("result_raw", SMALLINT(), nullable=True),
+    Column(
+        "result_code",
+        VARCHAR(16),
+        nullable=False,
+        server_default=text("'unknown'"),
+    ),
     Column("event_time_utc", DATETIME(fsp=6), nullable=True),
     Column("first_seen_at", DATETIME(fsp=6), nullable=False),
     Column("last_seen_at", DATETIME(fsp=6), nullable=False),
@@ -194,6 +203,10 @@ battle = Table(
     CheckConstraint(
         "`configuration_status` IN ('configuration_only', 'detail_only', 'complete', 'conflict')",
         name=conv("chk_battle_configuration_status"),
+    ),
+    CheckConstraint(
+        "`result_code` IN ('attack_win', 'defend_win', 'draw', 'unknown')",
+        name=conv("chk_battle_result_code"),
     ),
     mysql_engine="InnoDB",
     mysql_charset="utf8mb4",
@@ -278,6 +291,7 @@ battle_hero = Table(
     Column("hero_level", SMALLINT(unsigned=True), nullable=True),
     Column("troop_code", VARCHAR(8), nullable=True),
     Column("redness", TINYINT(unsigned=True), nullable=True),
+    Column("treasure_ref", VARCHAR(64, collation="utf8mb4_bin"), nullable=True),
     Column("position_status", VARCHAR(16), nullable=False, server_default=text("'unknown'")),
     Column("raw_fields", JSON(), nullable=True),
     Column(
@@ -691,3 +705,82 @@ player_team = Table(
     comment="玩家主力队伍库（跨战报按队伍签名去重）",
 )
 Index("idx_player_team_season_seen", player_team.c.season_id, player_team.c.last_seen_at)
+
+battle_team_participation = Table(
+    "battle_team_participation",
+    Base.metadata,
+    Column("battle_id", BIGINT(unsigned=True), nullable=False),
+    Column("player_team_id", BIGINT(unsigned=True), nullable=False),
+    Column("battle_side_id", BIGINT(unsigned=True), nullable=False),
+    Column(
+        "created_at", DATETIME(fsp=6), nullable=False, server_default=text("CURRENT_TIMESTAMP(6)")
+    ),
+    PrimaryKeyConstraint("battle_id", "player_team_id", name="pk_battle_team_participation"),
+    ForeignKeyConstraint(
+        ["battle_id"], ["battle.id"], name="fk_battle_participation_battle", ondelete="CASCADE"
+    ),
+    ForeignKeyConstraint(
+        ["player_team_id"],
+        ["player_team.id"],
+        name="fk_battle_participation_team",
+        ondelete="CASCADE",
+    ),
+    ForeignKeyConstraint(
+        ["battle_side_id"],
+        ["battle_side.id"],
+        name="fk_battle_participation_side",
+        ondelete="CASCADE",
+    ),
+    mysql_engine="InnoDB",
+    mysql_charset="utf8mb4",
+    mysql_collate="utf8mb4_0900_ai_ci",
+    comment="队伍参战事实（战报侧满槽阵容匹配队伍库后落库）",
+)
+Index(
+    "idx_battle_participation_team",
+    battle_team_participation.c.player_team_id,
+    battle_team_participation.c.battle_id,
+)
+
+# 阵容胜率统计：全局累计事实表，故意不建任何 season/battle 外键，
+# 赛季数据清除（lifecycle）后统计保留。分组口径见 catalog.lineup_* 纯函数。
+lineup_group = Table(
+    "lineup_group",
+    Base.metadata,
+    Column("signature", CHAR(16), nullable=False, primary_key=True),
+    Column("kind", VARCHAR(16), nullable=False),
+    Column("heroes_json", JSON(), nullable=False),
+    Column("skills_json", JSON(), nullable=True),
+    Column("first_seen_at", DATETIME(fsp=6), nullable=False),
+    Column("last_seen_at", DATETIME(fsp=6), nullable=False),
+    mysql_engine="InnoDB",
+    mysql_charset="utf8mb4",
+    mysql_collate="utf8mb4_0900_ai_ci",
+    comment="阵容组合字典（武将组合 / 武将+战法组合版本）",
+)
+
+lineup_battle_record = Table(
+    "lineup_battle_record",
+    Base.metadata,
+    Column("season_seq", INTEGER(unsigned=True), nullable=False),
+    Column("battle_key", VARCHAR(64, collation="utf8mb4_bin"), nullable=False),
+    Column("side_code", VARCHAR(16), nullable=False),
+    Column("team_signature", CHAR(16), nullable=False),
+    Column("version_signature", CHAR(16), nullable=False),
+    Column("result_code", VARCHAR(16), nullable=False),
+    Column("player_ref", VARCHAR(64, collation="utf8mb4_bin"), nullable=True),
+    Column("player_name", VARCHAR(128), nullable=False),
+    Column("first_seen_at", DATETIME(fsp=6), nullable=False),
+    Column("last_seen_at", DATETIME(fsp=6), nullable=False),
+    PrimaryKeyConstraint("season_seq", "battle_key", "side_code", name="pk_lineup_battle_record"),
+    mysql_engine="InnoDB",
+    mysql_charset="utf8mb4",
+    mysql_collate="utf8mb4_0900_ai_ci",
+    comment="阵容参战事实（无 season/battle 外键，跨赛季累计）",
+)
+Index(
+    "idx_lineup_record_team",
+    lineup_battle_record.c.team_signature,
+    lineup_battle_record.c.version_signature,
+)
+Index("idx_lineup_record_version", lineup_battle_record.c.version_signature)

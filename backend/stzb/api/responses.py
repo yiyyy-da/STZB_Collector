@@ -148,6 +148,8 @@ class BattleHeroSummary(BaseModel):
     redness: int | None = None
     troop_type: str | None = None
     troop_type_source: TroopTypeSource | None = None
+    treasure_ref: str | None = None
+    treasure_name: str | None = None
     screenshot_configuration: ScreenshotConfiguration | None = None
     skills: list[SkillView]
 
@@ -156,6 +158,7 @@ class SideSummary(BaseModel):
     player_name: str | None
     alliance_name: str | None = None
     hero_count: int | None
+    is_npc: bool = False
     heroes: list[BattleHeroSummary] = Field(default_factory=list)
 
 
@@ -178,6 +181,8 @@ class HeroView(BaseModel):
     redness: int | None = None
     troop_type: str | None = None
     troop_type_source: TroopTypeSource | None = None
+    treasure_ref: str | None = None
+    treasure_name: str | None = None
     screenshot_configuration: ScreenshotConfiguration | None = None
     skills: list[SkillView]
     stats: list[StatView]
@@ -189,6 +194,7 @@ class SideView(BaseModel):
     side_code: Literal["attack", "defend"]
     player_ref: str | None
     player_name: str | None
+    is_npc: bool = False
     screenshot_nickname: ScreenshotNickname | None = None
     alliance_ref: str | None
     alliance_name: str | None
@@ -224,7 +230,19 @@ class PlayerTeamHeroView(BaseModel):
     redness: int | None = None
     troop_type: str | None = None
     troop_type_source: TroopTypeSource | None = None
+    treasure_ref: str | None = None
+    treasure_name: str | None = None
     skills: list[PlayerTeamSkillView]
+
+
+class BattleStats(BaseModel):
+    battles: int
+    wins: int
+    losses: int
+    draws: int
+    # 分母均为全部参战场次（含平局与未核对）；尚无场次时为 None。
+    win_rate: float | None
+    draw_rate: float | None
 
 
 class PlayerTeamItem(BaseModel):
@@ -234,9 +252,27 @@ class PlayerTeamItem(BaseModel):
     alliance_name: str | None = None
     team_name: str | None
     side_code: Literal["attack", "defend"] | None
+    team_id: str | None = None
     battle_id: str | None
     battle_key: str | None
+    battle_stats: BattleStats | None = None
     heroes: list[PlayerTeamHeroView]
+
+
+class PlayerTeamBattleItem(BaseModel):
+    battle_id: str
+    battle_key: str
+    occurred_at: datetime
+    side_code: Literal["attack", "defend"]
+    result_code: Literal["attack_win", "defend_win", "draw", "unknown"]
+    team_result: Literal["win", "loss", "draw", "unknown"]
+    opponent_name: str | None
+    opponent_alliance: str | None = None
+
+
+class PlayerTeamBattles(BaseModel):
+    items: list[PlayerTeamBattleItem]
+    season: SeasonView | None
 
 
 class PlayerTeamAllianceItem(BaseModel):
@@ -249,6 +285,30 @@ class PlayerTeamAlliances(BaseModel):
     items: list[PlayerTeamAllianceItem]
     updated_at: datetime
     season: SeasonView | None
+
+
+class LineupVersionItem(BaseModel):
+    signature: str
+    # 跨玩家聚合的战斗时刻阵容；等级/红度/宝物/兵种不参与统计，恒为 null。
+    heroes: list[PlayerTeamHeroView]
+    battle_stats: BattleStats
+    player_count: int
+    season_count: int
+    last_seen_at: datetime | None
+
+
+class LineupTeamItem(BaseModel):
+    signature: str
+    heroes: list[PlayerTeamHeroView]
+    battle_stats: BattleStats
+    player_count: int
+    season_count: int
+    last_seen_at: datetime | None
+    versions: list[LineupVersionItem]
+
+
+class LineupStatsPage(Page[LineupTeamItem]):
+    pass
 
 
 class SourceView(BaseModel):

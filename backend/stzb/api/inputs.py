@@ -208,6 +208,8 @@ class BattleQuery(TimeQuery):
         Literal["configuration_only", "detail_only", "complete", "conflict"] | None
     ) = None
     identity_status: Literal["verified", "unknown", "conflict"] | None = None
+    # true=仅含 NPC 守军侧的战报；false=仅攻守双方均为玩家的战报。
+    has_npc: bool | None = None
     captured_from: datetime | None = None
     captured_to: datetime | None = None
     sort_by: Literal["first_seen_at", "last_seen_at", "event_time_utc"] = "last_seen_at"
@@ -218,6 +220,13 @@ class PlayerTeamQuery(PageQuery):
     # 不带筛选即查询当前赛季全部同盟与全部玩家的队伍。
     player_name: ScreenName | None = None
     alliance_name: ScreenName | None = None
+
+
+class LineupStatsQuery(PageQuery):
+    # 跨赛季全量统计；不带筛选即查询全部阵容组合（含已清除赛季的累计数据）。
+    hero_name: ScreenName | None = None
+    min_battles: int = Field(default=1, ge=1, le=100000)
+    sort_by: Literal["battles", "win_rate", "draw_rate"] = "battles"
 
 
 class SiegeQuery(TimeQuery):

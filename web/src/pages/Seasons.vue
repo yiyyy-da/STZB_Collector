@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { get, send, download, label, time, type Schema } from '../api'
 import { status, statusError, refreshStatus, revision } from '../state'
 import { useAction } from '../useRequest'
@@ -8,6 +8,44 @@ const { busy, error, message, run } = useAction()
 const seasons = ref<Schema['SeasonList']['items']>([])
 const preview = ref<Schema['ClosePreview'] | null>(null)
 const confirmation = ref('')
+type CleanupProgress = {
+  current_step: string
+  completed_steps: number
+  total_steps: number
+  percent: number
+  detail?: string
+}
+const cleanupProgress = computed<CleanupProgress | null>(() => {
+  const value = status.value?.season?.cleanup?.progress
+  if (!value || typeof value !== 'object') return null
+  const raw = value as Record<string, unknown>
+  const completed = Number(raw.completed_steps)
+  const total = Number(raw.total_steps)
+  const percent = Number(raw.percent)
+  if (!Number.isFinite(completed) || !Number.isFinite(total) || !Number.isFinite(percent)) {
+    return null
+  }
+  return {
+    current_step: typeof raw.current_step === 'string' ? raw.current_step : 'unknown',
+    completed_steps: completed,
+    total_steps: total,
+    percent: Math.min(Math.max(percent, 0), 100),
+    detail: typeof raw.detail === 'string' ? raw.detail : undefined,
+  }
+})
+const cleanupStepLabels: Record<string, string> = {
+  artifacts: '受管文件',
+  battles: '战报及快照',
+  sieges: '攻城',
+  rosters: '名单',
+  team_observations: '队伍截图',
+  player_teams: '主力队伍',
+  source_messages: '来源消息',
+  capture_sessions: '采集会话',
+  managed_artifacts: '清理记录',
+  done: '已完成',
+  failed: '清理失败',
+}
 const counts: Record<string, string> = {
   battles: '战报（含阵容、战法、统计快照）',
   source_messages: '来源消息（含原始载荷及诊断）',
@@ -98,7 +136,27 @@ function close() {
         <dd>{{ time(status.season.created_at) }}</dd>
       </dl>
       <p v-if="status.season.cleanup" class="notice">清理任务状态（失败保留重试信息）：</p>
-      <pre v-if="status.season.cleanup">{{ JSON.stringify(status.season.cleanup, null, 2) }}</pre>
+      <div v-if="cleanupProgress" class="progress" role="status">
+        <div class="progress-header">
+          <strong>删除进度：{{ cleanupProgress.percent }}%</strong>
+          <span>
+            {{ cleanupStepLabels[cleanupProgress.current_step] ?? cleanupProgress.current_step }}
+            <template v-if="cleanupProgress.detail">（{{ cleanupProgress.detail }}）</template>
+          </span>
+        </div>
+        <div
+          class="progress-track"
+          role="progressbar"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          :aria-valuenow="cleanupProgress.percent"
+        >
+          <div class="progress-bar" :style="{ width: `${cleanupProgress.percent}%` }"></div>
+        </div>
+      </div>
+      <pre v-else-if="status.season.cleanup">{{
+        JSON.stringify(status.season.cleanup, null, 2)
+      }}</pre>
       <div class="actions">
         <button :disabled="busy" @click="run(() => download('battles'))">
           导出当前赛季战报 Excel</button

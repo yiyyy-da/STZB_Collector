@@ -244,6 +244,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/player-teams/{team_id}/battles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Player Team Battles */
+        get: operations["player_team_battles_api_player_teams__team_id__battles_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lineup-stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lineup Stats */
+        get: operations["lineup_stats_api_lineup_stats_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sieges": {
         parameters: {
             query?: never;
@@ -688,6 +722,10 @@ export interface components {
             troop_type?: string | null;
             /** Troop Type Source */
             troop_type_source?: ("screenshot" | "battle" | "dictionary") | null;
+            /** Treasure Ref */
+            treasure_ref?: string | null;
+            /** Treasure Name */
+            treasure_name?: string | null;
             screenshot_configuration?: components["schemas"]["ScreenshotConfiguration"] | null;
             /** Skills */
             skills: components["schemas"]["SkillView"][];
@@ -710,6 +748,21 @@ export interface components {
             attack?: string | null;
             /** Defend */
             defend?: string | null;
+        };
+        /** BattleStats */
+        BattleStats: {
+            /** Battles */
+            battles: number;
+            /** Wins */
+            wins: number;
+            /** Losses */
+            losses: number;
+            /** Draws */
+            draws: number;
+            /** Win Rate */
+            win_rate: number | null;
+            /** Draw Rate */
+            draw_rate: number | null;
         };
         /** BattleSummary */
         BattleSummary: {
@@ -991,6 +1044,10 @@ export interface components {
             troop_type?: string | null;
             /** Troop Type Source */
             troop_type_source?: ("screenshot" | "battle" | "dictionary") | null;
+            /** Treasure Ref */
+            treasure_ref?: string | null;
+            /** Treasure Name */
+            treasure_name?: string | null;
             screenshot_configuration?: components["schemas"]["ScreenshotConfiguration"] | null;
             /** Skills */
             skills: components["schemas"]["SkillView"][];
@@ -1020,6 +1077,53 @@ export interface components {
             explanation: string;
         };
         JsonValue: unknown;
+        /** LineupStatsPage */
+        LineupStatsPage: {
+            /** Items */
+            items: components["schemas"]["LineupTeamItem"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            season: components["schemas"]["SeasonView"] | null;
+        };
+        /** LineupTeamItem */
+        LineupTeamItem: {
+            /** Signature */
+            signature: string;
+            /** Heroes */
+            heroes: components["schemas"]["PlayerTeamHeroView"][];
+            battle_stats: components["schemas"]["BattleStats"];
+            /** Player Count */
+            player_count: number;
+            /** Season Count */
+            season_count: number;
+            /** Last Seen At */
+            last_seen_at: string | null;
+            /** Versions */
+            versions: components["schemas"]["LineupVersionItem"][];
+        };
+        /** LineupVersionItem */
+        LineupVersionItem: {
+            /** Signature */
+            signature: string;
+            /** Heroes */
+            heroes: components["schemas"]["PlayerTeamHeroView"][];
+            battle_stats: components["schemas"]["BattleStats"];
+            /** Player Count */
+            player_count: number;
+            /** Season Count */
+            season_count: number;
+            /** Last Seen At */
+            last_seen_at: string | null;
+        };
         /** MumuConnection */
         MumuConnection: {
             /** Process Id */
@@ -1303,6 +1407,43 @@ export interface components {
             updated_at: string;
             season: components["schemas"]["SeasonView"] | null;
         };
+        /** PlayerTeamBattleItem */
+        PlayerTeamBattleItem: {
+            /** Battle Id */
+            battle_id: string;
+            /** Battle Key */
+            battle_key: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /**
+             * Side Code
+             * @enum {string}
+             */
+            side_code: "attack" | "defend";
+            /**
+             * Result Code
+             * @enum {string}
+             */
+            result_code: "attack_win" | "defend_win" | "draw" | "unknown";
+            /**
+             * Team Result
+             * @enum {string}
+             */
+            team_result: "win" | "loss" | "draw" | "unknown";
+            /** Opponent Name */
+            opponent_name: string | null;
+            /** Opponent Alliance */
+            opponent_alliance?: string | null;
+        };
+        /** PlayerTeamBattles */
+        PlayerTeamBattles: {
+            /** Items */
+            items: components["schemas"]["PlayerTeamBattleItem"][];
+            season: components["schemas"]["SeasonView"] | null;
+        };
         /** PlayerTeamHeroView */
         PlayerTeamHeroView: {
             /** Position No */
@@ -1323,6 +1464,10 @@ export interface components {
             troop_type?: string | null;
             /** Troop Type Source */
             troop_type_source?: ("screenshot" | "battle" | "dictionary") | null;
+            /** Treasure Ref */
+            treasure_ref?: string | null;
+            /** Treasure Name */
+            treasure_name?: string | null;
             /** Skills */
             skills: components["schemas"]["PlayerTeamSkillView"][];
         };
@@ -1346,10 +1491,13 @@ export interface components {
             team_name: string | null;
             /** Side Code */
             side_code: ("attack" | "defend") | null;
+            /** Team Id */
+            team_id?: string | null;
             /** Battle Id */
             battle_id: string | null;
             /** Battle Key */
             battle_key: string | null;
+            battle_stats?: components["schemas"]["BattleStats"] | null;
             /** Heroes */
             heroes: components["schemas"]["PlayerTeamHeroView"][];
         };
@@ -1722,6 +1870,11 @@ export interface components {
             alliance_name?: string | null;
             /** Hero Count */
             hero_count: number | null;
+            /**
+             * Is Npc
+             * @default false
+             */
+            is_npc: boolean;
             /** Heroes */
             heroes?: components["schemas"]["BattleHeroSummary"][];
         };
@@ -1740,6 +1893,11 @@ export interface components {
             player_ref: string | null;
             /** Player Name */
             player_name: string | null;
+            /**
+             * Is Npc
+             * @default false
+             */
+            is_npc: boolean;
             screenshot_nickname?: components["schemas"]["ScreenshotNickname"] | null;
             /** Alliance Ref */
             alliance_ref: string | null;
@@ -2879,6 +3037,7 @@ export interface operations {
                 skill_ref?: string | null;
                 configuration_status?: ("configuration_only" | "detail_only" | "complete" | "conflict") | null;
                 identity_status?: ("verified" | "unknown" | "conflict") | null;
+                has_npc?: boolean | null;
                 captured_from?: string | null;
                 captured_to?: string | null;
                 sort_by?: "first_seen_at" | "last_seen_at" | "event_time_utc";
@@ -3202,6 +3361,162 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlayerTeamAlliances"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    player_team_battles_api_player_teams__team_id__battles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                team_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayerTeamBattles"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    lineup_stats_api_lineup_stats_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                hero_name?: string | null;
+                min_battles?: number;
+                sort_by?: "battles" | "win_rate" | "draw_rate";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LineupStatsPage"];
                 };
             };
             /** @description Bad Request */

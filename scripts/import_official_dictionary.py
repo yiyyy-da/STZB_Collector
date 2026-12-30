@@ -21,6 +21,8 @@ from stzb.storage.database import Database
 
 HERO_URL = "https://stzb.res.netease.com/pc/gw/20230821163204/json/hero_extra.json"
 SKILL_URL = "https://stzb.res.netease.com/pc/gw/20230821163204/json/skill_extra.json"
+# 宝物字典走移动版宝物库页面的底层 JSON（gph 配置 CDN）。
+GEAR_URL = "https://g0.gph.netease.com/ngsocial/community/stzb/cfg/gear_id.json?gameid=g10"
 # 官网 hero_extra.json 的 type 字段：武将基础兵种，仅接受已核对的取值。
 BASE_TROOP_TYPES = {"骑", "步", "弓"}
 
@@ -56,6 +58,15 @@ def hero_metadata(entry: dict[str, Any]) -> dict[str, Any]:
     return metadata
 
 
+def gear_metadata(entry: dict[str, Any]) -> dict[str, Any]:
+    metadata: dict[str, Any] = {}
+    for key in ("type", "quality", "skillName", "condition"):
+        value = str(entry.get(key) or "").strip()
+        if value:
+            metadata[key] = value
+    return metadata
+
+
 def build_import(
     kind: str, source: str, source_version: str, payload: Any
 ) -> tuple[ReferenceImport, int]:
@@ -69,12 +80,20 @@ def build_import(
         if not external_id.isdigit() or not name or len(name) > 128:
             skipped += 1
             continue
+        if kind == "hero":
+            metadata = hero_metadata(entry)
+        elif kind == "gear":
+            metadata = gear_metadata(entry)
+        else:
+            metadata = {}
+        # 宝物存为 other 类型：战报宝物名解析走 reference_data(other)。
+        reference_type = "other" if kind == "gear" else kind
         items.append(
             ReferenceImportItem(
-                reference_type=kind,
+                reference_type=reference_type,
                 external_id=external_id,
                 display_name=name,
-                metadata=hero_metadata(entry) if kind == "hero" else {},
+                metadata=metadata,
             )
         )
     items.sort(key=lambda item: item.external_id)
@@ -112,6 +131,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hero-url", default=HERO_URL, help="武将 JSON 地址（官网改版后可覆盖）")
     parser.add_argument("--skill-url", default=SKILL_URL, help="战法 JSON 地址（官网改版后可覆盖）")
+    parser.add_argument("--gear-url", default=GEAR_URL, help="宝物 JSON 地址（官网改版后可覆盖）")
+    parser.add_argument(
+        "--only", choices=("hero", "skill", "gear"), help="只导入指定类型（默认全部）"
+    )
     args = parser.parse_args()
 
     settings = Settings()
@@ -121,8 +144,12 @@ def main() -> int:
     database = Database(settings.database_url)
     try:
         catalog = Catalog(database)
-        run("hero", args.hero_url, catalog)
-        run("skill", args.skill_url, catalog)
+        if args.only in (None, "hero"):
+            run("hero", args.hero_url, catalog)
+        if args.only in (None, "skill"):
+            run("skill", args.skill_url, catalog)
+        if args.only in (None, "gear"):
+            run("gear", args.gear_url, catalog)
     except RuntimeError as error:
         print(f"导入失败：{error}", file=sys.stderr)
         return 1

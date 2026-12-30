@@ -55,6 +55,7 @@ const battle: Schema['BattleSummary'] = {
   attack_summary: {
     player_name: '合成攻方',
     hero_count: 1,
+    is_npc: false,
     heroes: [
       {
         id: '9007199254740997',
@@ -67,7 +68,7 @@ const battle: Schema['BattleSummary'] = {
       },
     ],
   },
-  defend_summary: { player_name: null, hero_count: null },
+  defend_summary: { player_name: null, hero_count: null, is_npc: true },
 }
 function pageOf<T>(items: T[], total = items.length) {
   return { items, total, page: 1, page_size: 20, updated_at: now, season }
@@ -107,6 +108,7 @@ test('合成界面：筛选分页、导出和字符串 ID 详情', async ({ page
             side_code: 'attack',
             player_ref: null,
             player_name: null,
+            is_npc: true,
             alliance_ref: null,
             alliance_name: null,
             heroes: [
@@ -640,6 +642,145 @@ test('合成界面：玩家队伍按玩家或同盟查询、导出', async ({ pa
   await expect.poll(() => queries.at(-1)?.searchParams.get('alliance_name')).toBe('合成同盟')
   await page.getByRole('link', { name: `来源战报 ${battle.battle_key}` }).click()
   await expect(page).toHaveURL(new RegExp(`/battles/${battle.id}`))
+})
+
+test('合成界面：阵容胜率统计跨玩家聚合、版本明细与筛选', async ({ page }) => {
+  await mockStatus(page)
+  const lineup: Schema['LineupTeamItem'] = {
+    signature: 'a'.repeat(16),
+    heroes: [
+      {
+        position_no: 1,
+        position_status: null,
+        hero_ref: '00100794',
+        hero_name: '合成武将',
+        hero_level: null,
+        skills: [],
+      },
+      {
+        position_no: 2,
+        position_status: null,
+        hero_ref: '00888888',
+        hero_name: null,
+        hero_level: null,
+        skills: [],
+      },
+    ],
+    battle_stats: { battles: 30, wins: 21, losses: 6, draws: 3, win_rate: 0.7, draw_rate: 0.1 },
+    player_count: 4,
+    season_count: 2,
+    last_seen_at: now,
+    versions: [
+      {
+        signature: 'b'.repeat(16),
+        heroes: [
+          {
+            position_no: 1,
+            position_status: null,
+            hero_ref: '00100794',
+            hero_name: '合成武将',
+            hero_level: null,
+            skills: [
+              {
+                slot_no: 1,
+                skill_ref: '00200269',
+                skill_name: '合成战法',
+                skill_level: null,
+                slot_status: 'configured',
+              },
+            ],
+          },
+          {
+            position_no: 2,
+            position_status: null,
+            hero_ref: '00888888',
+            hero_name: null,
+            hero_level: null,
+            skills: [],
+          },
+        ],
+        battle_stats: {
+          battles: 20,
+          wins: 15,
+          losses: 4,
+          draws: 1,
+          win_rate: 0.75,
+          draw_rate: 0.05,
+        },
+        player_count: 3,
+        season_count: 2,
+        last_seen_at: now,
+      },
+      {
+        signature: 'c'.repeat(16),
+        heroes: [
+          {
+            position_no: 1,
+            position_status: null,
+            hero_ref: '00100794',
+            hero_name: '合成武将',
+            hero_level: null,
+            skills: [
+              {
+                slot_no: 1,
+                skill_ref: '00333333',
+                skill_name: '合成战法二',
+                skill_level: null,
+                slot_status: 'configured',
+              },
+            ],
+          },
+          {
+            position_no: 2,
+            position_status: null,
+            hero_ref: '00888888',
+            hero_name: null,
+            hero_level: null,
+            skills: [],
+          },
+        ],
+        battle_stats: { battles: 10, wins: 6, losses: 2, draws: 2, win_rate: 0.6, draw_rate: 0.2 },
+        player_count: 1,
+        season_count: 1,
+        last_seen_at: now,
+      },
+    ],
+  }
+  const queries: URL[] = []
+  await page.route('**/api/lineup-stats?*', async (route) => {
+    const url = new URL(route.request().url())
+    queries.push(url)
+    await route.fulfill({
+      json: { ...pageOf([lineup], 21), page: Number(url.searchParams.get('page') ?? 1) },
+    })
+  })
+  await page.goto('/')
+  await page.getByRole('link', { name: '阵容胜率', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '统计结果' })).toBeVisible()
+  await expect(page.getByText('共 21 支队伍组合', { exact: false })).toBeVisible()
+  await expect(page.getByText('参战 30 场', { exact: false })).toBeVisible()
+  await expect(page.getByText('4 名玩家使用过', { exact: true })).toBeVisible()
+  await expect(page.getByText('跨 2 个赛季', { exact: true })).toBeVisible()
+  await expect(page.getByText('70.0%', { exact: true })).toBeVisible()
+  await expect(page.getByText('ID 00888888', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('大营', { exact: true }).first()).toBeVisible()
+  await page.getByLabel('武将名称').fill('合成武将')
+  await page.getByRole('button', { name: '查询', exact: true }).click()
+  await expect.poll(() => queries.at(-1)?.searchParams.get('hero_name')).toBe('合成武将')
+  await expect.poll(() => queries.at(-1)?.searchParams.get('min_battles')).toBe('1')
+  await page.getByLabel('排序').selectOption('draw_rate')
+  await page.getByRole('button', { name: '查询', exact: true }).click()
+  await expect.poll(() => queries.at(-1)?.searchParams.get('sort_by')).toBe('draw_rate')
+  await page.getByRole('button', { name: '版本明细（2 个战法版本）' }).click()
+  await expect(page.getByText('参战 20 场', { exact: false })).toBeVisible()
+  await expect(page.getByText('参战 10 场', { exact: false })).toBeVisible()
+  await expect(page.getByText('75.0%', { exact: true })).toBeVisible()
+  await expect(page.getByText('合成战法二', { exact: false })).toBeVisible()
+  await expect(page.getByText('3 名玩家 / 跨 2 个赛季', { exact: false })).toBeVisible()
+  await page.getByRole('button', { name: '收起版本明细' }).click()
+  await expect(page.getByText('合成战法二', { exact: false })).toBeHidden()
+  await page.getByRole('button', { name: '下一页' }).click()
+  await expect.poll(() => queries.at(-1)?.searchParams.get('page')).toBe('2')
 })
 
 test('实际 SSE 配合合成列表：通知和断线重连均触发 REST 补查', async ({ page }) => {

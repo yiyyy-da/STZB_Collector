@@ -4,6 +4,7 @@ import logging
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from threading import Lock
+from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import delete, func, select, true
@@ -20,6 +21,19 @@ logger = logging.getLogger(__name__)
 
 
 class Seasons:
+    CLEANUP_BATCH_SIZE = 250
+    CLEANUP_PHASES = (
+        "artifacts",
+        "battles",
+        "sieges",
+        "rosters",
+        "team_observations",
+        "player_teams",
+        "source_messages",
+        "capture_sessions",
+        "managed_artifacts",
+    )
+
     def __init__(self, db: Database, events: EventBus, data_dir: Path) -> None:
         self.db = db
         self.events = events
@@ -245,7 +259,178 @@ class Seasons:
                 )
             self.events.publish("season.cleanup", identifier, identifier)
 
+    def _save_progress(
+        self,
+        identifier: str,
+        *,
+        current_step: str,
+        completed_steps: int,
+        total_steps: int,
+        detail: str | None = None,
+        phase_ratio: float = 0.0,
+    ) -> None:
+        """进度只用于展示；写入失败不应中断清理本身。"""
+        bounded_ratio = min(max(phase_ratio, 0.0), 1.0)
+        percent = int((completed_steps + bounded_ratio) / total_steps * 100)
+        progress = {
+            "current_step": current_step,
+            "completed_steps": completed_steps,
+            "total_steps": total_steps,
+            "percent": min(percent, 100),
+        }
+        if detail is not None:
+            progress["detail"] = detail
+        try:
+            with self.db.transaction(serialized=True) as session:
+                row = require(session, t.season, identifier)
+                context = dict(row["context_json"] or {})
+                cleanup = dict(context.get("_cleanup", {}))
+                cleanup.update(status="closing", progress=progress)
+                context["_cleanup"] = cleanup
+                session.execute(
+                    t.season.update()
+                    .where(t.season.c.id == int(identifier))
+                    .values(context_json=context, updated_at=now())
+                )
+        except Exception as exc:
+            logger.warning(
+                "cleanup_progress_unavailable season_id=%s exception_type=%s",
+                identifier,
+                type(exc).__name__,
+            )
+
+    def _delete_ids(self, table: Any, season_id: int) -> bool:
+        """删除一个受 season_id 过滤的父表批次；每批使用独立短事务。"""
+        with self.db.transaction() as session:
+            identifiers = (
+                session.execute(
+                    select(table.c.id)
+                    .where(table.c.season_id == season_id)
+                    .order_by(table.c.id)
+                    .limit(self.CLEANUP_BATCH_SIZE)
+                )
+                .scalars()
+                .all()
+            )
+            if not identifiers:
+                return False
+            session.execute(delete(table).where(table.c.id.in_(identifiers)))
+        return True
+
+    def _delete_battles(self, identifier: str, season_id: int, estimated: int) -> None:
+        processed = 0
+        while True:
+            with self.db.transaction() as session:
+                battle_ids = (
+                    session.execute(
+                        select(t.battle.c.id)
+                        .where(t.battle.c.season_id == season_id)
+                        .order_by(t.battle.c.id)
+                        .limit(self.CLEANUP_BATCH_SIZE)
+                    )
+                    .scalars()
+                    .all()
+                )
+                if not battle_ids:
+                    break
+                side_ids = (
+                    session.execute(
+                        select(t.battle_side.c.id).where(t.battle_side.c.battle_id.in_(battle_ids))
+                    )
+                    .scalars()
+                    .all()
+                )
+                hero_ids = (
+                    session.execute(
+                        select(t.battle_hero.c.id).where(
+                            t.battle_hero.c.battle_side_id.in_(side_ids)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                    if side_ids
+                    else []
+                )
+                if hero_ids:
+                    session.execute(
+                        delete(t.battle_stat).where(t.battle_stat.c.battle_hero_id.in_(hero_ids))
+                    )
+                    session.execute(
+                        delete(t.battle_skill).where(t.battle_skill.c.battle_hero_id.in_(hero_ids))
+                    )
+                if side_ids:
+                    session.execute(delete(t.battle_hero).where(t.battle_hero.c.id.in_(hero_ids)))
+                session.execute(
+                    delete(t.battle_source_message).where(
+                        t.battle_source_message.c.battle_id.in_(battle_ids)
+                    )
+                )
+                if side_ids:
+                    session.execute(delete(t.battle_side).where(t.battle_side.c.id.in_(side_ids)))
+                session.execute(delete(t.battle).where(t.battle.c.id.in_(battle_ids)))
+                processed += len(battle_ids)
+            self._save_progress(
+                identifier,
+                current_step="battles",
+                completed_steps=1,
+                total_steps=len(self.CLEANUP_PHASES),
+                detail=f"{min(processed, estimated)}/{max(estimated, 0)}",
+                phase_ratio=processed / estimated if estimated else 1.0,
+            )
+
+    def _delete_sieges(self, season_id: int) -> None:
+        while True:
+            with self.db.transaction() as session:
+                event_ids = (
+                    session.execute(
+                        select(t.siege_event.c.id)
+                        .where(t.siege_event.c.season_id == season_id)
+                        .order_by(t.siege_event.c.id)
+                        .limit(self.CLEANUP_BATCH_SIZE)
+                    )
+                    .scalars()
+                    .all()
+                )
+                if not event_ids:
+                    break
+                session.execute(
+                    delete(t.siege_participation).where(
+                        t.siege_participation.c.siege_event_id.in_(event_ids)
+                    )
+                )
+                session.execute(
+                    delete(t.siege_source_message).where(
+                        t.siege_source_message.c.siege_event_id.in_(event_ids)
+                    )
+                )
+                session.execute(delete(t.siege_event).where(t.siege_event.c.id.in_(event_ids)))
+
+    def _delete_rosters(self, season_id: int) -> None:
+        while True:
+            with self.db.transaction() as session:
+                snapshot_ids = (
+                    session.execute(
+                        select(t.roster_snapshot.c.id)
+                        .where(t.roster_snapshot.c.season_id == season_id)
+                        .order_by(t.roster_snapshot.c.id)
+                        .limit(self.CLEANUP_BATCH_SIZE)
+                    )
+                    .scalars()
+                    .all()
+                )
+                if not snapshot_ids:
+                    break
+                session.execute(
+                    delete(t.roster_member).where(
+                        t.roster_member.c.roster_snapshot_id.in_(snapshot_ids)
+                    )
+                )
+                session.execute(
+                    delete(t.roster_snapshot).where(t.roster_snapshot.c.id.in_(snapshot_ids))
+                )
+
     def clean(self, identifier: str) -> None:
+        total_steps = len(self.CLEANUP_PHASES)
         with self.db.transaction(serialized=True) as session:
             row = require(session, t.season, identifier)
             if row["status"] != "closing":
@@ -267,8 +452,11 @@ class Seasons:
                     )
                 ).mappings()
             )
+        context = dict(row["context_json"] or {})
+        cleanup = dict(context.get("_cleanup", {}))
+        estimated_battles = max(int(cleanup.get("counts", {}).get("battles", 0)), 0)
         failed = []
-        for artifact in artifacts:
+        for index, artifact in enumerate(artifacts, start=1):
             try:
                 path = managed_path(self.data_dir, artifact["file_path"])
                 if path.exists() and not path.is_file():
@@ -288,6 +476,48 @@ class Seasons:
                         updated_at=now(),
                     )
                 )
+            self._save_progress(
+                identifier,
+                current_step="artifacts",
+                completed_steps=0,
+                total_steps=total_steps,
+                detail=f"{index}/{len(artifacts)}",
+                phase_ratio=index / len(artifacts),
+            )
+        self._save_progress(
+            identifier,
+            current_step="artifacts",
+            completed_steps=1,
+            total_steps=total_steps,
+        )
+
+        self._delete_battles(identifier, int(identifier), estimated_battles)
+        self._save_progress(
+            identifier, current_step="battles", completed_steps=2, total_steps=total_steps
+        )
+        self._delete_sieges(int(identifier))
+        self._save_progress(
+            identifier, current_step="sieges", completed_steps=3, total_steps=total_steps
+        )
+        self._delete_rosters(int(identifier))
+        self._save_progress(
+            identifier, current_step="rosters", completed_steps=4, total_steps=total_steps
+        )
+        for phase, table in (
+            ("team_observations", t.team_observation),
+            ("player_teams", t.player_team),
+            ("source_messages", t.source_message),
+            ("capture_sessions", t.capture_session),
+            ("managed_artifacts", t.managed_artifact),
+        ):
+            while self._delete_ids(table, int(identifier)):
+                pass
+            self._save_progress(
+                identifier,
+                current_step=phase,
+                completed_steps=self.CLEANUP_PHASES.index(phase) + 1,
+                total_steps=total_steps,
+            )
         fallback = None
         with self.db.transaction(serialized=True) as session:
             row = require(session, t.season, identifier)
@@ -297,6 +527,12 @@ class Seasons:
                 failed_artifact_ids=failed,
                 status="cleanup_failed" if failed else "closed",
                 error_code="artifact_delete_failed" if failed else None,
+                progress={
+                    "current_step": "failed" if failed else "done",
+                    "completed_steps": total_steps,
+                    "total_steps": total_steps,
+                    "percent": 100,
+                },
             )
             if failed:
                 context["_cleanup"] = cleanup
@@ -306,17 +542,6 @@ class Seasons:
                     .values(status="cleanup_failed", context_json=context, updated_at=now())
                 )
             else:
-                for table in (
-                    t.battle,
-                    t.team_observation,
-                    t.player_team,
-                    t.siege_event,
-                    t.roster_snapshot,
-                    t.source_message,
-                    t.capture_session,
-                    t.managed_artifact,
-                ):
-                    session.execute(delete(table).where(table.c.season_id == int(identifier)))
                 session.execute(
                     t.season.update()
                     .where(t.season.c.id == int(identifier))

@@ -16,6 +16,7 @@ from stzb.api.inputs import (
     CaptureStart,
     CaptureStop,
     InternalId,
+    LineupStatsQuery,
     MumuProbeRequest,
     PlayerTeamQuery,
     RankingQuery,
@@ -125,6 +126,20 @@ def player_teams(request: Request, query: Annotated[PlayerTeamQuery, Query()]) -
 @router.get("/player-teams/alliances", response_model=out.PlayerTeamAlliances, tags=["玩家队伍"])
 def player_team_alliances(request: Request) -> Data:
     return services(request).catalog.player_team_alliances()
+
+
+@router.get(
+    "/player-teams/{team_id}/battles",
+    response_model=out.PlayerTeamBattles,
+    tags=["玩家队伍"],
+)
+def player_team_battles(team_id: InternalId, request: Request) -> Data:
+    return services(request).catalog.player_team_battles(team_id)
+
+
+@router.get("/lineup-stats", response_model=out.LineupStatsPage, tags=["阵容统计"])
+def lineup_stats(request: Request, query: Annotated[LineupStatsQuery, Query()]) -> Data:
+    return services(request).catalog.lineup_stats(query)
 
 
 @router.get("/sieges", response_model=out.SiegePage, tags=["攻城"])

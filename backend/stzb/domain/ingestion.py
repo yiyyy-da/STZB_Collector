@@ -12,13 +12,17 @@ from sqlalchemy.orm import Session
 
 from stzb.core.errors import AppError
 from stzb.core.events import EventBus
-from stzb.domain.catalog import Catalog, now, require
+from stzb.domain.catalog import Catalog, build_lineup_facts, now, require, upsert_lineup_facts
 from stzb.parser import PARSER_VERSION, BattleParseResult, SideSnapshot, parse_battle_messages
 from stzb.protocol import DecodedFrame
 from stzb.storage import tables as t
 from stzb.storage.database import Database
 
 Data = dict[str, Any]
+
+# 协议 result 为进攻方视角枚举（2026-12-30 实战核对：1=攻胜 0=攻败 6=平局）；
+# 其余取值语义未核对，只留 result_raw。与迁移 0012 的映射保持一致。
+RESULT_CODES = {1: "attack_win", 0: "defend_win", 6: "draw"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,7 +222,7 @@ class BattleIngestor:
         captured: datetime,
         source_id: int,
     ) -> tuple[int, str, bool]:
-        battle, created = self._battle(session, message, result, captured)
+        battle, created, result_filled = self._battle(session, message, result, captured)
         battle_id = int(battle["id"])
         for relation in self._relations(result):
             if (
@@ -241,7 +245,8 @@ class BattleIngestor:
         summary = dict(battle["raw_summary_json"] or {})
         conflicts = list(summary.get("conflicts", []))
         self._snapshots(session, battle_id, result, source_id, conflicts)
-        if result.sides or result.side_info:
+        # result_filled：本次补填了此前未知的胜负（可能无阵容字段），需刷新阵容事实。
+        if result.sides or result.side_info or result_filled:
             self._sync_player_teams(session, battle_id, message.season_id, captured)
         pending = list(summary.get("pending_stats", []))
         pending.extend(
@@ -323,7 +328,7 @@ class BattleIngestor:
         message: IngestMessage,
         result: BattleParseResult,
         captured: datetime,
-    ) -> tuple[RowMapping, bool]:
+    ) -> tuple[RowMapping, bool, bool]:
         scope = (
             "verified:" + sha256((message.source_context_key or "").encode()).hexdigest()
             if message.identity_context_verified
@@ -343,24 +348,34 @@ class BattleIngestor:
             if result.configuration_present
             else "detail_only"
         )
+        raw_result = result.raw_fields.get("result")
+        result_code = (
+            RESULT_CODES.get(raw_result, "unknown") if raw_result is not None else "unknown"
+        )
         if row is None:
-            return _insert(
-                session,
-                t.battle,
-                {
-                    "season_id": message.season_id,
-                    "identity_scope_key": scope,
-                    "battle_key": result.battle_key,
-                    "source_context_key": message.source_context_key,
-                    "identity_status": "verified"
-                    if message.identity_context_verified
-                    else "unknown",
-                    "configuration_status": incoming,
-                    "event_time_utc": None,
-                    "first_seen_at": captured,
-                    "last_seen_at": captured,
-                },
-            ), True
+            return (
+                _insert(
+                    session,
+                    t.battle,
+                    {
+                        "season_id": message.season_id,
+                        "identity_scope_key": scope,
+                        "battle_key": result.battle_key,
+                        "source_context_key": message.source_context_key,
+                        "identity_status": "verified"
+                        if message.identity_context_verified
+                        else "unknown",
+                        "configuration_status": incoming,
+                        "result_raw": raw_result,
+                        "result_code": result_code,
+                        "event_time_utc": None,
+                        "first_seen_at": captured,
+                        "last_seen_at": captured,
+                    },
+                ),
+                True,
+                result_code != "unknown",
+            )
         current = str(row["configuration_status"])
         status = (
             "conflict"
@@ -369,16 +384,19 @@ class BattleIngestor:
             if "complete" in {current, incoming} or current != incoming
             else current
         )
-        session.execute(
-            t.battle.update()
-            .where(t.battle.c.id == row["id"])
-            .values(
-                first_seen_at=min(captured, row["first_seen_at"]),
-                last_seen_at=max(captured, row["last_seen_at"]),
-                configuration_status=status,
-            )
-        )
-        return require(session, t.battle, row["id"]), False
+        values: Data = {
+            "first_seen_at": min(captured, row["first_seen_at"]),
+            "last_seen_at": max(captured, row["last_seen_at"]),
+            "configuration_status": status,
+        }
+        # 胜负以首次观察为准；重复消息与补发不覆盖既有结论。
+        result_filled = False
+        if raw_result is not None and row["result_raw"] is None:
+            result_filled = True
+            values["result_raw"] = raw_result
+            values["result_code"] = RESULT_CODES.get(raw_result, "unknown")
+        session.execute(t.battle.update().where(t.battle.c.id == row["id"]).values(**values))
+        return require(session, t.battle, row["id"]), False, result_filled
 
     @staticmethod
     def _conflict(
@@ -474,6 +492,7 @@ class BattleIngestor:
                     "hero_level": hero.hero_level,
                     "troop_code": hero.troop_code,
                     "redness": hero.redness,
+                    "treasure_ref": hero.treasure_ref,
                 }
                 if hero_row is None:
                     hero_row = _insert(
@@ -524,6 +543,24 @@ class BattleIngestor:
                             .values(slot_status="configured")
                         )
 
+    @staticmethod
+    def _record_participation(session: Session, battle_id: int, team_id: int, side_id: int) -> None:
+        # 复合主键事实表：幂等插入，无自增主键可回读。
+        if (
+            _find(
+                session,
+                t.battle_team_participation,
+                battle_id=battle_id,
+                player_team_id=team_id,
+            )
+            is None
+        ):
+            session.execute(
+                t.battle_team_participation.insert().values(
+                    {"battle_id": battle_id, "player_team_id": team_id, "battle_side_id": side_id}
+                )
+            )
+
     def _sync_player_teams(
         self, session: Session, battle_id: int, season_id: int, captured: datetime
     ) -> None:
@@ -539,6 +576,8 @@ class BattleIngestor:
         # 土地/城池守军等 NPC 战报整场排除：要求双方 side 均已命名。
         if sum(item["player_name"] is not None for item in items) < 2:
             return
+        # 胜负统计只记主力对主力：任一方非满槽（如驻防小队）则整场不计参战。
+        decisive = len(items) >= 2 and all(Catalog.is_full_lineup(item["heroes"]) for item in items)
         battle_seen = max(side["last_seen_at"] for side in sides)
         for item in items:
             if item["player_name"] is None or not Catalog.is_full_lineup(item["heroes"]):
@@ -554,7 +593,7 @@ class BattleIngestor:
                 signature_hash=digest,
             )
             if row is None:
-                _insert(
+                team_row = _insert(
                     session,
                     t.player_team,
                     {
@@ -570,28 +609,58 @@ class BattleIngestor:
                         "last_seen_at": battle_seen,
                     },
                 )
-                continue
-            values: Data = {
-                # 队伍的观察时间跟随来源战报时间，而非本条消息的入库时刻。
-                "last_seen_at": max(battle_seen, row["last_seen_at"]),
-                "player_ref": player_ref or row["player_ref"],
-                "player_name": item["player_name"],
-                "alliance_name": item["alliance_name"] or row["alliance_name"],
-            }
-            # 仅当来源战报不早于已记录的来源战报时，才切换指针并刷新阵容快照。
-            recorded_seen = (
-                session.scalar(
-                    select(t.battle.c.last_seen_at).where(t.battle.c.id == row["battle_id"])
+            else:
+                team_row = row
+                values: Data = {
+                    # 队伍的观察时间跟随来源战报时间，而非本条消息的入库时刻。
+                    "last_seen_at": max(battle_seen, row["last_seen_at"]),
+                    "player_ref": player_ref or row["player_ref"],
+                    "player_name": item["player_name"],
+                    "alliance_name": item["alliance_name"] or row["alliance_name"],
+                }
+                # 仅当来源战报不早于已记录的来源战报时，才切换指针并刷新阵容快照。
+                recorded_seen = (
+                    session.scalar(
+                        select(t.battle.c.last_seen_at).where(t.battle.c.id == row["battle_id"])
+                    )
+                    if row["battle_id"] is not None
+                    else None
                 )
-                if row["battle_id"] is not None
-                else None
-            )
-            if recorded_seen is None or battle_seen >= recorded_seen:
-                values["battle_id"] = battle_id
-                values["heroes"] = item["heroes"]
-            session.execute(
-                t.player_team.update().where(t.player_team.c.id == row["id"]).values(**values)
-            )
+                if recorded_seen is None or battle_seen >= recorded_seen:
+                    values["battle_id"] = battle_id
+                    values["heroes"] = item["heroes"]
+                session.execute(
+                    t.player_team.update().where(t.player_team.c.id == row["id"]).values(**values)
+                )
+            if decisive:
+                self._record_participation(
+                    session, battle_id, int(team_row["id"]), int(item["_id"])
+                )
+        if decisive:
+            self._record_lineup_facts(session, battle_id, season_id, sides, battle_seen, items)
+
+    def _record_lineup_facts(
+        self,
+        session: Session,
+        battle_id: int,
+        season_id: int,
+        sides: list[RowMapping],
+        battle_seen: datetime,
+        items: list[Data],
+    ) -> None:
+        """阵容胜率累计事实：全局表无赛季外键，赛季数据清除后统计保留。"""
+        season_seq = session.scalar(select(t.season.c.seq).where(t.season.c.id == season_id))
+        result_code = session.scalar(
+            select(t.battle.c.result_code).where(t.battle.c.id == battle_id)
+        )
+        battle_key = str(sides[0]["battle_key"]) if sides else None
+        if season_seq is None or result_code is None or battle_key is None:
+            return
+        built = build_lineup_facts(
+            int(season_seq), battle_key, str(result_code), battle_seen, items
+        )
+        if built is not None:
+            upsert_lineup_facts(session, *built)
 
     def _statistics(
         self, session: Session, battle_id: int, pending: list[Data], conflicts: list[Data]

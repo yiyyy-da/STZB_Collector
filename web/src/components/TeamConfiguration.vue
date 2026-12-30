@@ -5,10 +5,15 @@ import { show, type Schema } from '../api'
 const props = defineProps<{
   playerName?: string | null
   allianceName?: string | null
+  isNpc?: boolean | null
   title: string
   heroes: Schema['BattleHeroSummary'][]
 }>()
 const positions = { camp: '大营', center: '中军', vanguard: '前锋' }
+const positionNames = ['大营', '中军', '前锋']
+function positionLabel(positionNo: number) {
+  return positionNames[positionNo - 1] ?? `序号 ${positionNo}`
+}
 const lineup = computed(() => {
   const order = ['camp', 'center', 'vanguard']
   const rank = (hero: Schema['BattleHeroSummary']) => {
@@ -45,7 +50,8 @@ function skills(hero: Schema['BattleHeroSummary']) {
 <template>
   <div class="team-configuration">
     <div class="team-title">
-      <h3>{{ playerName ?? '用户名称未采集' }}</h3>
+      <h3>{{ isNpc ? 'NPC 守军' : (playerName ?? '用户名称未采集') }}</h3>
+      <span v-if="isNpc" class="npc-badge">守军</span>
       <span v-if="allianceName" class="muted">联盟 {{ allianceName }}</span>
       <span class="muted">{{ title }}</span>
     </div>
@@ -59,7 +65,7 @@ function skills(hero: Schema['BattleHeroSummary']) {
           hero.screenshot_configuration?.position
             ? positions[hero.screenshot_configuration.position]
             : hero.position_status === 'confirmed'
-              ? `展示位置 ${hero.position_no}`
+              ? `展示位置 ${positionLabel(hero.position_no)}`
               : '展示位置未知'
         }}</span>
       </div>
@@ -72,7 +78,9 @@ function skills(hero: Schema['BattleHeroSummary']) {
       </ul>
       <dl>
         <dt>宝物</dt>
-        <dd>{{ hero.screenshot_configuration?.treasure_name ?? '未采集' }}</dd>
+        <dd>
+          {{ hero.treasure_name ?? (hero.treasure_ref ? `ID ${hero.treasure_ref}` : '未采集') }}
+        </dd>
         <dt>兵种</dt>
         <dd>
           {{ hero.troop_type ?? '未采集'
@@ -108,6 +116,15 @@ function skills(hero: Schema['BattleHeroSummary']) {
 }
 .team-title h3 {
   margin: 0;
+}
+.npc-badge {
+  color: #8a5a00;
+  background: #fdeccc;
+  border: 1px solid #ecc98a;
+  border-radius: 4px;
+  padding: 1px 7px;
+  font-size: 12px;
+  font-weight: 600;
 }
 .hero-configuration {
   border-top: 1px solid #dce2df;

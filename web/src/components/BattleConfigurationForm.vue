@@ -44,6 +44,10 @@ const updatedHeroes = computed(() =>
   }),
 )
 const positions = { camp: '大营', center: '中军', vanguard: '前锋' }
+const positionNames = ['大营', '中军', '前锋']
+function positionLabel(positionNo: number) {
+  return positionNames[positionNo - 1] ?? `序号 ${positionNo}`
+}
 
 function resetSide() {
   nickname.value = ''
@@ -146,8 +150,8 @@ function save() {
             >要补录的武将
             <select v-model="selectedHero" :disabled="busy" @change="target = null">
               <option v-for="item in side.heroes" :key="item.id" :value="item.id">
-                {{ item.hero_name ?? item.hero_ref }} · ID {{ item.hero_ref }} · 显示序号
-                {{ item.position_no }}
+                {{ item.hero_name ?? item.hero_ref }} · ID {{ item.hero_ref }} · 站位
+                {{ positionLabel(item.position_no) }}
               </option>
             </select>
           </label>

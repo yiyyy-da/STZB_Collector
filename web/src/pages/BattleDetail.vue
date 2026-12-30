@@ -60,6 +60,7 @@ const sides = computed(() =>
           <TeamConfiguration
             :player-name="snapshot?.player_name"
             :alliance-name="snapshot?.alliance_name"
+            :is-npc="snapshot?.is_npc"
             :title="title + '队伍'"
             :heroes="snapshot?.heroes ?? []"
           />

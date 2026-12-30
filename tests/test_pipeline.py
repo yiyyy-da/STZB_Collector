@@ -461,6 +461,70 @@ def test_battle_parser_extracts_redness_from_advance_groups() -> None:
     assert absent.sides["attack"][0].redness is None
 
 
+def test_battle_parser_extracts_treasure_from_gear_groups() -> None:
+    # *_gear_info 与 *_hero_type 同布局（攻方 [冗位,大营,中军,前锋]、守方镜像），
+    # 每组 3 值中首值 = 宝物 ID（2026-12-30 抓包 8 条消息核对，同玩家同武将跨消息零冲突）；
+    # 字段前缀是 attacker_/defender_（与 *_force 同族），不是 attack_/defend_。
+    result = parse_battle_message(
+        {
+            "battle_id": "12670652",
+            "attack_all_hero_info": (
+                "100494,41,9500,0,4282;100647,41,9300,0,3906;100023,41,9100,0,3813;"
+            ),
+            "defend_all_hero_info": (
+                "100683,43,9300,5100,2759;100475,40,9000,0,3321;100449,40,9400,8600,0;"
+            ),
+            "attacker_gear_info": "0,0,0;1020,10,20301;1003,10,20405;1072,10,0;",
+            "defender_gear_info": "1108,10,110603;1049,5,50103;1001,5,20402;0,0,0;",
+        }
+    )
+    assert result.status == "parsed"
+    assert [(h.hero_ref, h.treasure_ref) for h in result.sides["attack"]] == [
+        ("100494", "1020"),
+        ("100647", "1003"),
+        ("100023", "1072"),
+    ]
+    assert [(h.hero_ref, h.treasure_ref) for h in result.sides["defend"]] == [
+        ("100683", "1001"),
+        ("100475", "1049"),
+        ("100449", "1108"),
+    ]
+    # 后两值含义未核对，原样随武将 raw_fields 留存备核对。
+    assert result.sides["attack"][0].raw_fields["gear_values"] == ["1020", "10", "20301"]
+    # 原串留存备核对与迁移回填。
+    assert result.raw_fields["attacker_gear_info"] == "0,0,0;1020,10,20301;1003,10,20405;1072,10,0;"
+    assert (
+        result.raw_fields["defender_gear_info"] == "1108,10,110603;1049,5,50103;1001,5,20402;0,0,0;"
+    )
+    # 非 4 组、值个数不对或非数字的形状告警且不挂 ID。
+    invalid = parse_battle_message(
+        {
+            "battle_id": "1",
+            "attack_all_hero_info": "100494,41;",
+            "defend_all_hero_info": "100683,43;",
+            "attacker_gear_info": "0,0,0;1020,10,20301;",
+            "defender_gear_info": "1108,10;x,5,50103;1001,5,20402;0,0,0;",
+        }
+    )
+    assert "attacker_gear_info_invalid" in invalid.warnings
+    assert "defender_gear_info_invalid" in invalid.warnings
+    assert all(hero.treasure_ref is None for hero in invalid.sides["attack"])
+    assert all(hero.treasure_ref is None for hero in invalid.sides["defend"])
+    # 全 0 组（NPC / 未佩戴宝物）不挂 ID。
+    absent = parse_battle_message(
+        {
+            "battle_id": "2",
+            "attack_all_hero_info": "100494,41;",
+            "defend_all_hero_info": "100683,43;",
+            "attacker_gear_info": "0,0,0;0,0,0;0,0,0;0,0,0;",
+            "defender_gear_info": "0,0,0;0,0,0;0,0,0;0,0,0;",
+        }
+    )
+    assert "gear_info_invalid" not in "".join(absent.warnings)
+    assert all(hero.treasure_ref is None for hero in absent.sides["attack"])
+    assert all(hero.treasure_ref is None for hero in absent.sides["defend"])
+
+
 def test_battle_parser_accepts_numeric_unionid_and_empty_npc_identity() -> None:
     # 详情消息实测形态：同盟 ID 是纯数字整数，NPC 的 role_id 是空字符串。
     result = parse_battle_message(

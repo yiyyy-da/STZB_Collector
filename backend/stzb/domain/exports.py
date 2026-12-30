@@ -130,6 +130,7 @@ TEAM_EXPORT_HEADERS = [
     "武将名称",
     "武将等级",
     "兵种",
+    "宝物",
     "战法槽1",
     "战法槽2",
     "战法槽3",
@@ -152,6 +153,16 @@ def _skill_text(skill: dict[str, Any] | None) -> str:
     return f"{name} {level}级" if level is not None else name
 
 
+def _treasure_text(hero: dict[str, Any]) -> str | None:
+    name = hero.get("treasure_name")
+    if isinstance(name, str) and name:
+        return name
+    ref = hero.get("treasure_ref")
+    if isinstance(ref, str) and ref:
+        return f"ID {ref}"
+    return None
+
+
 def team_export_rows(items: list[Data], season_seq: int | None) -> list[list[Any]]:
     season = f"S{season_seq}" if season_seq is not None else None
     # 同名玩家的所有队伍行相邻；稳定排序保留原有的近期优先顺序。
@@ -163,7 +174,7 @@ def team_export_rows(items: list[Data], season_seq: int | None) -> list[list[Any
         common = [season, item["player_name"], item.get("alliance_name")]
         heroes = item["heroes"]
         if not heroes:
-            blocks.append([common + [None] * 6])
+            blocks.append([common + [None] * 7])
             continue
         block = []
         for hero in heroes:
@@ -174,6 +185,7 @@ def team_export_rows(items: list[Data], season_seq: int | None) -> list[list[Any
                     _name_or_id(hero["hero_name"], hero["hero_ref"]),
                     hero["hero_level"],
                     hero.get("troop_type"),
+                    _treasure_text(hero),
                     _skill_text(skills.get(1)),
                     _skill_text(skills.get(2)),
                     _skill_text(skills.get(3)),

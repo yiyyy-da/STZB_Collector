@@ -21,6 +21,7 @@ async def test_health_and_openapi(client: AsyncClient) -> None:
     assert "/api/seasons/{season_id}/select" in schema["paths"]
     assert "/api/battles" in schema["paths"]
     assert "/api/player-teams" in schema["paths"]
+    assert "/api/lineup-stats" in schema["paths"]
 
 
 async def test_status_does_not_claim_collection_or_database_is_ready(client: AsyncClient) -> None:

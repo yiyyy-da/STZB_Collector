@@ -11,6 +11,7 @@ const filters = reactive({
   skill_ref: '',
   configuration_status: '',
   identity_status: '',
+  has_npc: '',
   captured_from: '',
   captured_to: '',
   sort_by: 'last_seen_at',
@@ -74,6 +75,12 @@ function exportData() {
               {{ label(item) }}
             </option>
           </select></label
+        ><label
+          >参与方<select v-model="filters.has_npc">
+            <option value="">全部</option>
+            <option value="false">仅玩家对战</option>
+            <option value="true">仅含 NPC 守军</option>
+          </select></label
         ><label>采集开始<input v-model="filters.captured_from" type="datetime-local" /></label
         ><label>采集结束<input v-model="filters.captured_to" type="datetime-local" /></label
         ><label
@@ -126,6 +133,7 @@ function exportData() {
             <TeamConfiguration
               :player-name="side.player_name"
               :alliance-name="side.alliance_name"
+              :is-npc="side.is_npc"
               :title="index === 0 ? '进攻方队伍' : '防守方队伍'"
               :heroes="side.heroes ?? []"
             />

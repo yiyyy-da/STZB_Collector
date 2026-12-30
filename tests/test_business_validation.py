@@ -14,6 +14,9 @@ from httpx import AsyncClient
         "/api/references?status=made_up",
         "/api/sieges/-1",
         "/api/sieges/1/attendance?roster_snapshot_id=0",
+        "/api/lineup-stats?page_size=101",
+        "/api/lineup-stats?min_battles=0",
+        "/api/lineup-stats?sort_by=password",
     ],
 )
 async def test_invalid_query_is_400(client: AsyncClient, path: str) -> None:
@@ -24,7 +27,14 @@ async def test_invalid_query_is_400(client: AsyncClient, path: str) -> None:
 
 @pytest.mark.parametrize(
     "path",
-    ["/api/seasons/current", "/api/battles", "/api/references", "/api/sieges", "/api/rankings"],
+    [
+        "/api/seasons/current",
+        "/api/battles",
+        "/api/references",
+        "/api/sieges",
+        "/api/rankings",
+        "/api/lineup-stats",
+    ],
 )
 async def test_database_is_required(client: AsyncClient, path: str) -> None:
     response = await client.get(path)
